@@ -12,9 +12,10 @@ set -e
 # All three point at the same GitHub repo; override PILOT_GITHUB_SLUG to install
 # from a fork (releases + self-reference URL follow it).
 GITHUB_SLUG="${PILOT_GITHUB_SLUG:-frappe/pilot}"
-INSTALL_URL="https://raw.githubusercontent.com/$GITHUB_SLUG/develop/install.sh"
 REPO_URL="${PILOT_REPO_URL:-https://github.com/$GITHUB_SLUG}"
 BRANCH_NAME="${PILOT_BRANCH:-develop}"
+# axeane: keep root-pass instructions on the selected fork branch.
+INSTALL_URL="https://raw.githubusercontent.com/$GITHUB_SLUG/$BRANCH_NAME/install.sh"
 PILOT_DIR="$HOME/pilot"
 BENCH_USER="${BENCH_USER:-frappe}"
 # Answers sudo for an unattended run, which `curl | sh` cannot prompt for. Set it
@@ -279,6 +280,8 @@ enable_cron() {
 add_distro_repos() {
     # CI benches bring their own database in a container and need no vendor repos.
     [ -z "$CI_MODE" ] || return 0
+    # axeane: setups/ubuntu.sh owns the pinned MariaDB repository and apt policy.
+    [ "${AXEANE_PINNED_REPOS:-}" = "1" ] && return 0
     case "$DISTRO" in
         debian|ubuntu)
             fetch_and_run_as_root "$MARIADB_REPO_SETUP_URL" \
