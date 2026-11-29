@@ -146,5 +146,6 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 elif [ "$SETUP_NAME" = "ubuntu" ]; then
     AXEANE_GITHUB_TOKEN="$GITHUB_TOKEN" bash "$SOURCE_ROOT/setups/$SETUP_NAME.sh"
 else
-    bash "$SOURCE_ROOT/setups/$SETUP_NAME.sh"
+    # axeane: Forward the optional token to the Azure Linux setup.
+    AXEANE_GITHUB_TOKEN="$GITHUB_TOKEN" bash "$SOURCE_ROOT/setups/$SETUP_NAME.sh"
 fi

@@ -1,0 +1,84 @@
+services:
+  pilot-dev:
+    image: axeane-pilot-azurelinux4
+    build:
+      context: ../..
+      dockerfile: docker/azurelinux4/dockerfile
+      args:
+        AXEANE_USER_UID: ${AXEANE_USER_UID:-}
+        INSTALL_DSH: ${INSTALL_DSH:-0}
+        INSTALL_LIBREOFFICE: ${INSTALL_LIBREOFFICE:-0}
+        LIBREOFFICE_VERSION: ${LIBREOFFICE_VERSION:-}
+      secrets:
+        - db_password
+        - admin_password
+        - bench_apps
+        - site_name
+        - gh_token
+    container_name: axeane-pilot-dev
+    entrypoint: ["/usr/local/bin/dev_entrypoint.sh"]
+    command: ["start"]
+    environment:
+      PILOT_BENCH: frappe-bench
+    ports:
+      - "8000:8080"
+      - "9000:9001"
+      - "7000:7000"
+    secrets:
+      - db_password
+      - gh_token
+    volumes:
+      - pilot-dev-benches:/home/frappe/pilot/benches
+      - pilot-dev-mariadb:/var/lib/mysql
+    restart: unless-stopped
+
+  pilot-prod:
+    image: axeane-pilot-azurelinux4
+    build:
+      context: ../..
+      dockerfile: docker/azurelinux4/dockerfile
+      args:
+        AXEANE_USER_UID: ${AXEANE_USER_UID:-}
+        INSTALL_DSH: ${INSTALL_DSH:-0}
+        INSTALL_LIBREOFFICE: ${INSTALL_LIBREOFFICE:-0}
+        LIBREOFFICE_VERSION: ${LIBREOFFICE_VERSION:-}
+      secrets:
+        - db_password
+        - admin_password
+        - bench_apps
+        - site_name
+        - gh_token
+    container_name: axeane-pilot-prod
+    profiles: ["prod"]
+    entrypoint: ["/usr/local/bin/prod_entrypoint.sh"]
+    environment:
+      PILOT_BENCH: frappe-bench
+    ports:
+      - "8000:8000"
+      - "9000:9000"
+      - "7000:7000"
+    secrets:
+      - db_password
+      - gh_token
+    volumes:
+      - pilot-prod-benches:/home/frappe/pilot/benches
+      - pilot-prod-mariadb:/var/lib/mysql
+    restart: unless-stopped
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  admin_password:
+    file: ./secrets/admin_password.txt
+  bench_apps:
+    file: ./secrets/bench_apps.txt
+  site_name:
+    file: ./secrets/site_name.txt
+  gh_token:
+    file: ./secrets/gh_token.txt
+
+volumes:
+  pilot-dev-benches:
+  pilot-dev-mariadb:
+  pilot-prod-benches:
+  pilot-prod-mariadb:

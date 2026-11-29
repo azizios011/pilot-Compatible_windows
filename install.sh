@@ -400,6 +400,8 @@ disable_system_services() {
 }
 
 install_system_packages() {
+    # axeane: Azure Linux setup installs its pinned runtime stack with DNF.
+    [ "${AXEANE_SKIP_SYSTEM_PACKAGES:-}" = "1" ] && return 0
     if [ "$DISTRO" = "unknown" ]; then
         # Timezone data still applies where apt exists; only root may install it.
         if is_root; then ensure_tzdata; fi
@@ -739,6 +741,8 @@ HELPER
 
 # Swap is optional, so a non-root install without working sudo only warns.
 ensure_build_swap_helper() {
+    # axeane: containers without systemd do not use Pilot's swap helper.
+    [ "${AXEANE_NO_SYSTEMD:-}" = "1" ] && return 0
     [ -x "$BUILD_SWAP_HELPER" ] && return 0
     if command -v sudo >/dev/null 2>&1 && install_build_swap_helper "$(id -un)"; then
         return 0
@@ -798,6 +802,8 @@ prepare_host() {
 # Only root can turn lingering on. Fail now rather than midway through
 # `pilot init`, where systemctl --user finds no bus to talk to.
 require_linger() {
+    # axeane: container startup is managed by its entrypoint, not user units.
+    [ "${AXEANE_NO_SYSTEMD:-}" = "1" ] && return 0
     systemd_booted || return 0
     linger_enabled "$(id -un)" && return 0
     sudo -n loginctl enable-linger "$(id -un)" 2>/dev/null && return 0

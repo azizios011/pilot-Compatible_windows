@@ -1,0 +1,84 @@
+# syntax=docker/dockerfile:1.7
+FROM mcr.microsoft.com/azurelinux-beta/base/core:4.0
+
+ARG AXEANE_USER_UID
+ARG INSTALL_DSH=0
+ARG INSTALL_LIBREOFFICE=0
+ARG LIBREOFFICE_VERSION=""
+
+RUN --mount=type=bind,source=.,target=/mnt/pilot-source,ro \
+    --mount=type=secret,id=gh_token,required=false \
+    set -eu; \
+    github_token=""; \
+    if [ -r /run/secrets/gh_token ]; then \
+        github_token="$(sed -n -e 's/^AXEANE_GITHUB_TOKEN=//p' -e 's/^BENCH_GH_TOKEN=//p' /run/secrets/gh_token | tr -d '\r\n')"; \
+        case "$github_token" in CHANGE_ME*|REPLACE_ME*) github_token="";; esac; \
+    fi; \
+    AXEANE_REPO_ROOT=/mnt/pilot-source AXEANE_SETUP=azurelinux4 \
+    AXEANE_USER_UID="${AXEANE_USER_UID:-}" BENCH_USER=frappe \
+    AXEANE_GITHUB_TOKEN="$github_token" \
+    bash /mnt/pilot-source/setup.sh --setup azurelinux4
+
+COPY --chmod=644 docker/azurelinux4/container_common.sh /usr/local/lib/axeane/container_common.sh
+COPY --chmod=644 docker/azurelinux4/mariadb_config.py /usr/local/lib/axeane/mariadb_config.py
+COPY --chmod=644 docker/azurelinux4/production_config.py /usr/local/lib/axeane/production_config.py
+COPY --chmod=644 docker/azurelinux4/resolve_apps.py /usr/local/lib/axeane/resolve_apps.py
+COPY --chmod=755 docker/azurelinux4/bake_bench.sh /usr/local/bin/bake_bench.sh
+COPY --chmod=755 docker/azurelinux4/dev_entrypoint.sh /usr/local/bin/dev_entrypoint.sh
+COPY --chmod=755 docker/azurelinux4/prod_entrypoint.sh /usr/local/bin/prod_entrypoint.sh
+
+ENV PATH="/home/frappe/pilot/bin:/home/frappe/.local/bin:/opt/custom-runtimes/python-3.14.6/bin:/opt/custom-runtimes/mariadb-11.8.6/bin:/opt/custom-runtimes/mariadb-11.8.6/sbin:/opt/custom-runtimes/redis-8.0.5/bin:/opt/custom-runtimes/node-24.19.0/bin:/usr/local/bin:${PATH}" \
+    UV_PYTHON_PREFERENCE=only-system \
+    COREPACK_HOME=/opt/custom-runtimes/corepack \
+    PILOT_BENCH=frappe-bench
+
+RUN mkdir -p /var/lib/mysql /run/mysqld /var/log/mysql \
+    && chown -R frappe:frappe /var/lib/mysql /run/mysqld /var/log/mysql
+
+RUN if [ "$INSTALL_DSH" = "1" ]; then npm install --global @deepseek-ai/dsh; fi
+
+RUN if [ "$INSTALL_LIBREOFFICE" = "1" ]; then \
+    set -eu; \
+    dnf install -y libXinerama cups-libs nss nspr; \
+    base=https://download.documentfoundation.org/libreoffice/stable; \
+    version="$LIBREOFFICE_VERSION"; \
+    if [ -z "$version" ]; then \
+        version="$(curl -fsSL "$base/" | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+/' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)"; \
+    fi; \
+    [ -n "$version" ] || { echo "Could not resolve a LibreOffice release." >&2; exit 1; }; \
+    [ "$(uname -m)" = x86_64 ] || { echo "LibreOffice RPM bundle currently supports x86_64 only." >&2; exit 1; }; \
+    mkdir -p /tmp/libreoffice && cd /tmp/libreoffice; \
+    curl -fL --retry 3 -o libreoffice.tar.gz "$base/$version/rpm/x86_64/LibreOffice_${version}_Linux_x86-64_rpm.tar.gz" \
+        || curl -fL --retry 3 -o libreoffice.tar.gz "https://downloadarchive.documentfoundation.org/libreoffice/old/$version/rpm/x86_64/LibreOffice_${version}_Linux_x86-64_rpm.tar.gz"; \
+    tar -xzf libreoffice.tar.gz; \
+    cd LibreOffice_*_Linux_x86-64_rpm/RPMS; \
+    rm -f ./*desktop-integration* ./*gnome-integration* ./*kde-integration*; \
+    dnf install -y --setopt=install_weak_deps=0 ./*.rpm; \
+    soffice_bin="$(find /opt -path '*/program/soffice' -type f -print -quit)"; \
+    [ -n "$soffice_bin" ] || { echo "LibreOffice did not install soffice." >&2; exit 1; }; \
+    ln -sfn "$soffice_bin" /usr/local/bin/soffice; \
+    missing="$(ldd "$soffice_bin" 2>&1 | grep 'not found' || true)"; \
+    [ -z "$missing" ] || { printf '%s\n' "$missing" >&2; exit 1; }; \
+    soffice --headless --version; \
+    dnf clean all; \
+    rm -rf /tmp/libreoffice /var/cache/dnf; \
+fi
+
+USER frappe
+WORKDIR /home/frappe
+
+RUN --mount=type=secret,id=db_password,target=/run/secrets/db_password,required=true,mode=0444 \
+    --mount=type=secret,id=admin_password,target=/run/secrets/admin_password,required=true,mode=0444 \
+    --mount=type=secret,id=bench_apps,target=/run/secrets/bench_apps,required=false,mode=0444 \
+    --mount=type=secret,id=site_name,target=/run/secrets/site_name,required=false,mode=0444 \
+    --mount=type=secret,id=gh_token,target=/run/secrets/gh_token,required=false,mode=0444 \
+    /usr/local/bin/bake_bench.sh
+
+USER root
+RUN dnf clean all && rm -rf /var/cache/dnf
+USER frappe
+
+VOLUME ["/var/lib/mysql", "/home/frappe/pilot/benches"]
+EXPOSE 7000 8000 9000
+ENTRYPOINT ["/usr/local/bin/dev_entrypoint.sh"]
+CMD ["start"]

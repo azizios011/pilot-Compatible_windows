@@ -2,11 +2,19 @@ set -euo pipefail
 
 export MARIADB_VERSION="${MARIADB_VERSION:-11.8.6}"
 export REDIS_VERSION="${REDIS_VERSION:-8.0.5}"
-export NODE_VERSION="${NODE_VERSION:-26.13.1}"
-export NPM_VERSION="${NPM_VERSION:-12.2.3}"
 export YARN_VERSION="${YARN_VERSION:-1.22.22}"
-export PNPM_VERSION="${PNPM_VERSION:-12.21.0}"
-export NVM_VERSION="${NVM_VERSION:-0.41.0}"
+
+# axeane: Keep Azure's runtime pins separate from the Ubuntu nvm toolchain.
+if [ "${AXEANE_SETUP_NAME:-ubuntu}" = "azurelinux4" ]; then
+    export PYTHON_VERSION="${PYTHON_VERSION:-3.14.6}"
+    export NODE_VERSION="${NODE_VERSION:-24.19.0}"
+    export PNPM_VERSION="${PNPM_VERSION:-11.24.0}"
+else
+    export NODE_VERSION="${NODE_VERSION:-26.13.1}"
+    export NPM_VERSION="${NPM_VERSION:-12.2.3}"
+    export PNPM_VERSION="${PNPM_VERSION:-12.21.0}"
+    export NVM_VERSION="${NVM_VERSION:-0.41.0}"
+fi
 
 axeane_log() {
     printf '\n==> %s\n' "$*"
@@ -57,6 +65,22 @@ verify() {
     local failures=0 actual nvm_directory
 
     verify_databases || failures=1
+    if [ "${AXEANE_SETUP_NAME:-ubuntu}" = "azurelinux4" ]; then
+        if ! actual=$(python3 --version 2>/dev/null); then actual=""; fi
+        actual="${actual#Python }"
+        axeane_check_equal Python "$PYTHON_VERSION" "$actual" || failures=1
+        if ! actual=$(node --version 2>/dev/null); then actual=""; fi
+        axeane_check_equal Node "v$NODE_VERSION" "$actual" || failures=1
+        if ! actual=$(npm --version 2>/dev/null); then actual=""; fi
+        [ -n "$actual" ] || { axeane_warn "npm is missing"; failures=1; }
+        if ! actual=$(yarn --version 2>/dev/null); then actual=""; fi
+        axeane_check_equal Yarn "$YARN_VERSION" "$actual" || failures=1
+        if ! actual=$(pnpm --version 2>/dev/null); then actual=""; fi
+        axeane_check_equal pnpm "$PNPM_VERSION" "$actual" || failures=1
+        [ "$failures" -eq 0 ]
+        return
+    fi
+
     if ! actual=$(node --version 2>/dev/null); then actual=""; fi
     axeane_check_equal Node "v$NODE_VERSION" "$actual" || failures=1
     if ! actual=$(npm --version 2>/dev/null); then actual=""; fi

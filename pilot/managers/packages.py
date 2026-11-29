@@ -151,6 +151,8 @@ class BrewPackageManager(SystemPackageManager):
 
 
 _LINUX_PACKAGE_MANAGERS: dict[Distro, type[SystemPackageManager]] = {
+    # axeane: Azure Linux uses DNF package names.
+    Distro.AZURE_LINUX: DnfPackageManager,
     Distro.FEDORA: DnfPackageManager,
     Distro.ARCH: PacmanPackageManager,
 }

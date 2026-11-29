@@ -1,0 +1,11 @@
+.git
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/node_modules
+**/.admin-venv
+benches
+screenshots
+docker/azurelinux4/secrets/*.txt
+docker/azurelinux4/secrets/ssh/

@@ -28,7 +28,7 @@ def _force_linux(monkeypatch) -> None:
     monkeypatch.setattr(HostPlatform, "is_macos", property(lambda self: False))
 
 
-@pytest.mark.parametrize("distro_id", ["debian", "ubuntu", "fedora", "arch"])
+@pytest.mark.parametrize("distro_id", ["debian", "ubuntu", "azurelinux", "fedora", "arch"])
 def test_distro_by_id(tmp_path: Path, monkeypatch, distro_id: str) -> None:
     _force_linux(monkeypatch)
     _write_os_release(tmp_path, monkeypatch, f"ID={distro_id}\n")
@@ -75,6 +75,8 @@ def test_distro_not_linux(monkeypatch) -> None:
     [
         (Distro.DEBIAN, AptPackageManager),
         (Distro.UBUNTU, AptPackageManager),
+        # axeane: Azure Linux follows Pilot's existing DNF behavior.
+        (Distro.AZURE_LINUX, DnfPackageManager),
         (Distro.UNKNOWN, AptPackageManager),
         (Distro.FEDORA, DnfPackageManager),
         (Distro.ARCH, PacmanPackageManager),

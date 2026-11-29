@@ -16,6 +16,8 @@ class Distro(Enum):
 
     DEBIAN = "debian"
     UBUNTU = "ubuntu"
+    # axeane: Azure Linux uses the DNF-compatible package manager.
+    AZURE_LINUX = "azurelinux"
     FEDORA = "fedora"
     ARCH = "arch"
     UNKNOWN = "unknown"
