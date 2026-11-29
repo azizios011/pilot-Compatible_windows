@@ -37,6 +37,9 @@ markers = [
   "static/dashboard/**/*",
   "static/editor/**/*",
 ]
+"pilot" = [
+  "axeane/forks.json",
+]
 "pilot.core" = [
   "assets/*",
   "templates/*.template",

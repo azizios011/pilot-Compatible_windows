@@ -9,6 +9,7 @@ from unittest.mock import ANY, patch
 
 import pytest
 
+from pilot.axeane.forks import ForkManifest
 from pilot.config import AppConfig, BenchConfig
 from pilot.core.app import App
 from pilot.core.bench import Bench
@@ -172,7 +173,8 @@ def test_setup_creates_a_linked_bench_and_reruns_only_sync_it(tmp_path: Path, be
     assert bench.path == benches / "dev-gameplan"
     assert (repo / ".git" / "pilot-bench").read_text() == "dev-gameplan\n"
     assert bench.config.db_type == "sqlite"
-    assert bench.config.framework_app.branch == "develop"
+    # axeane: a non-version app branch pairs with the manifest's framework branch
+    assert bench.config.framework_app.branch == ForkManifest.load().frappe.branch
     assert not bench.config.admin.enabled
     assert not bench.config.watch_apps_js
     assert bench.config.get_app_by_name("gameplan").path == str(repo)

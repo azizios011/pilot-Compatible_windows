@@ -89,6 +89,16 @@ def test_no_assets_for_this_commit_means_build(tmp_path: Path, release: Path) ->
     assert PrebuiltAssets(_app(tmp_path)).install() is False
 
 
+# axeane: manifest forks have no prebuilt releases and must build locally.
+def test_fork_repo_has_no_prebuilt_asset_release(tmp_path: Path) -> None:
+    from pilot.axeane.forks import ForkManifest
+
+    app = _app(tmp_path)
+    app.config.repo = ForkManifest.load().apps["erpnext"].repo
+
+    assert PrebuiltAssets(app).release_url is None
+
+
 def test_a_checksum_mismatch_is_an_error_not_a_silent_build(tmp_path: Path, release: Path) -> None:
     app = _app(tmp_path)
     _publish(release, app, checksum="0" * 64)

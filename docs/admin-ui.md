@@ -46,7 +46,10 @@ The update-status button is opt-in per route through `meta.showUpdateStatus`.
 
 ## Data Flow
 
+The Marketplace payload includes the manifest owner so the dashboard can group fork apps without a separately hardcoded owner.
+
 - Fetch state from the Admin API.
+- Marketplace apps and their owner come from the fork manifest; tools and the Frappe framework are not Marketplace listings.
 - Start long operations through task endpoints.
 - Subscribe to task status, steps, and logs.
 - Refresh affected data after task callbacks or final task states.
@@ -55,7 +58,7 @@ The UI should treat task ids as the handle for long work.
 
 ## Setup
 
-The Frappe branch picker lists the branches reported by the repository. Type a different full branch name and select `Use branch` to choose it. `Set up bench` saves the selection before setup starts. The wizard restores a saved custom branch even when the repository list does not contain it.
+The Frappe branch picker defaults to the repository and branch in `pilot/axeane/forks.json`, and lists the branches reported by that repository. You can edit either value, type a different full branch name and select `Use branch`, and the wizard restores a saved custom branch even when the repository list does not contain it.
 
 For an external database, a blank port uses the bench's configured MariaDB or PostgreSQL port (3310 or 5450 by default), shown as the field's placeholder.
 

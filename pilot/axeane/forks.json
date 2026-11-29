@@ -1,0 +1,125 @@
+{
+  "owner": "azizios011",
+  "default_branch": "axeane_kompta",
+  "frappe": {
+    "repo": "https://github.com/azizios011/frappe-Compatible_windows.git",
+    "branch": "axeane_kompta",
+    "title": "Frappe Framework",
+    "description": "Low code web framework",
+    "category": "Framework",
+    "frappe_core": ">=16.0.0",
+    "dependencies": {}
+  },
+  "apps": {
+    "erpnext": {
+      "repo": "https://github.com/azizios011/erpnext-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "ERPNext",
+      "description": "Free and Open Source Enterprise Resource Planning",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "hrms": {
+      "repo": "https://github.com/azizios011/hrms_Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "HRMS",
+      "description": "Human Resource Management",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {"erpnext": ">=17.0.0-dev,<18.0.0"}
+    },
+    "print_designer": {
+      "repo": "https://github.com/azizios011/Print-Designer_Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Print Designer",
+      "description": "Print format designer",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "webshop": {
+      "repo": "https://github.com/azizios011/webshop-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Webshop",
+      "description": "Open Source eCommerce Platform",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "payments": {
+      "repo": "https://github.com/azizios011/payments-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Payments",
+      "description": "Payment gateway integration",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "builder": {
+      "repo": "https://github.com/azizios011/builder-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Builder",
+      "description": "App builder",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "crm": {
+      "repo": "https://github.com/azizios011/crm-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "CRM",
+      "description": "Customer Relationship Management",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "drive": {
+      "repo": "https://github.com/azizios011/drive-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Drive",
+      "description": "File management",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "books": {
+      "repo": "https://github.com/azizios011/books-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Books",
+      "description": "Accounting and bookkeeping",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "genoffice": {
+      "repo": "https://github.com/azizios011/GenOffice-Compatible_Frappe_App.git",
+      "branch": "axeane_kompta",
+      "title": "GenOffice",
+      "description": "",
+      "category": "Applications",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    }
+  },
+  "tools": {
+    "bench": {
+      "repo": "https://github.com/azizios011/bench-Compatible_windows.git",
+      "branch": "bench-6.1.0",
+      "title": "Bench",
+      "description": "CLI bench manager",
+      "category": "Tools",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    },
+    "pilot": {
+      "repo": "https://github.com/azizios011/pilot-Compatible_windows.git",
+      "branch": "axeane_kompta",
+      "title": "Pilot",
+      "description": "Bench and site manager",
+      "category": "Tools",
+      "frappe_core": ">=16.0.0",
+      "dependencies": {}
+    }
+  }
+}

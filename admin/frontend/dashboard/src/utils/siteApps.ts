@@ -4,11 +4,14 @@ export type SiteAppChoice = {
   name: string
   title?: string
   repo?: string
+  owner?: string
   stars?: number | null
 }
 
-export const isFrappeApp = (app: { repo?: string }) => {
-  return Boolean(app.repo?.includes('github.com/frappe/'))
+export const isFrappeApp = (app: { repo?: string; owner?: string }) => {
+  // axeane: the backend supplies the manifest owner; do not hardcode it here.
+  const repoOwner = /^https?:\/\/github\.com\/([^/]+)\//i.exec(app.repo || '')?.[1]
+  return Boolean(repoOwner && app.owner && repoOwner.toLowerCase() === app.owner.toLowerCase())
 }
 
 export const buildSiteAppChoices = (

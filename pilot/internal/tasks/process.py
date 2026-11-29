@@ -332,9 +332,11 @@ class TaskProcess:
                     cleared = True
                 if not self._inspector.owned_pids(record.identity):
                     return True
-            elif exempt := self.get_cancel_exempt_pids(record):
-                if not self._inspector.owned_pids(record.identity) - exempt:
-                    return True
+            # axeane: keep the cancellation exemption check flat for Ruff SIM102.
+            elif (exempt := self.get_cancel_exempt_pids(record)) and not (
+                self._inspector.owned_pids(record.identity) - exempt
+            ):
+                return True
             time.sleep(0.05)
         return False
 

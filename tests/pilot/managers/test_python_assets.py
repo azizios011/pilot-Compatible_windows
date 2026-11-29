@@ -153,6 +153,22 @@ def test_full_build_does_not_fingerprint_or_cache_assets():
     compiler.assert_called_once()
 
 
+# axeane: fork asset archives are absent, so the existing local build is used.
+def test_missing_fork_prebuilt_assets_falls_back_to_source(tmp_path: Path) -> None:
+    builder = make_builder()
+    app = make_app(tmp_path / "erpnext", "erpnext")
+    app.is_linked = False
+    app.has_source_changes = False
+
+    with (
+        patch("pilot.core.app.prebuilt_assets.PrebuiltAssets.install", return_value=False),
+        patch.object(builder, "build_app_from_source") as build_from_source,
+    ):
+        builder.build_assets_for_app(app)
+
+    build_from_source.assert_called_once_with(app)
+
+
 def test_page_islands_are_built_with_frappe_s_own_script(tmp_path: Path) -> None:
     manager = MagicMock()
     manager.bench.apps_path = tmp_path / "apps"

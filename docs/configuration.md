@@ -9,6 +9,8 @@ Use `BenchConfig` and Pilot's TOML store to read or write either file. Do not re
 
 ## Quick start
 
+New benches use the framework repository and branch in `pilot/axeane/forks.json`; the setup wizard allows either value to be changed.
+
 ```toml
 [bench]
 name = "main"
@@ -20,8 +22,8 @@ db_type = "mariadb"
 
 [[apps]]
 name = "frappe"
-repo = "https://github.com/frappe/frappe"
-branch = "version-15"
+repo = "https://github.com/azizios011/frappe-Compatible_windows.git"
+branch = "axeane_kompta"
 
 [redis]
 cache_port = 13000
@@ -32,7 +34,7 @@ queues = ["default", "short", "long"]
 count = 1
 ```
 
-The first app is the framework app. A bench uses one database type for all its sites. Supported types are `mariadb` and `postgres`.
+The first app is the framework app. Fork defaults come from `pilot/axeane/forks.json`; the setup wizard still lets you change the repository and branch. A bench uses one database type for all its sites. Supported types are `mariadb` and `postgres`.
 
 ## Bench settings
 
@@ -62,7 +64,7 @@ branch = "version-15"
 branches = ["version-15", "develop"]
 ```
 
-An app that the marketplace registry lists updates to the registry's newest release for its branch. It updates to the branch tip instead when the registry has no release for that branch, or when the entry sets `follow_branch = true`, for example a developer who pushes to the app's own repository:
+The Admin Marketplace lists only apps in the fork manifest and uses their declared fork branches. These apps update to the branch head because the manifest does not pin marketplace releases. Other apps use the upstream registry's newest release for their branch when available, or the branch tip when the registry has no release or `follow_branch = true`:
 
 ```toml
 [[apps]]

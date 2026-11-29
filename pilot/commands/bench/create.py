@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
 
+# axeane: expose the manifest default without duplicating its branch value.
+from pilot.axeane.forks import ForkManifest
 from pilot.commands import Arg, BenchMode, Command
 
 
@@ -13,7 +15,7 @@ class NewCommand(Command):
 
     bench_name: Annotated[str, Arg(help="Name for the new bench.", metavar="name")]
     frappe_branch: Annotated[
-        str | None, Arg(help="Frappe branch to use (default: version-16).")
+        str | None, Arg(help=f"Frappe branch to use (default: {ForkManifest.load().frappe.branch}).")
     ] = None
     target_directory: Annotated[Path | None, Arg(cli=False)] = None
     process_manager: Annotated[str, Arg(cli=False)] = ""

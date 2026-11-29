@@ -190,6 +190,42 @@ def test_marketplace_returns_catalog_apps(tmp_path: Path) -> None:
     assert response.get_json() == [{"app": "suite"}]
 
 
+# axeane: Admin grouping gets its owner from the fork manifest payload.
+def test_marketplace_payload_carries_the_first_party_flag_and_fork_repo(tmp_path: Path) -> None:
+    """The dashboard groups the repository using the owner supplied by the backend."""
+    from pilot.integrations.marketplace import Resolver
+
+    resolver = Resolver(
+        app="erpnext",
+        repo="https://github.com/azizios011/erpnext-Compatible_windows.git",
+        branch="axeane_kompta",
+        commit="",
+        channel="stable",
+        version="17.0.0",
+        frappe_version="17.0.0-dev",
+        required_version=">=16.0.0",
+        is_installable=True,
+        is_first_party=True,
+        dependencies={},
+        owner="azizios011",
+    )
+    bench_root = tmp_path / "benches" / "current"
+    client = _client(bench_root)
+    marketplace = Mock()
+    marketplace.read_all_apps.return_value = [resolver]
+
+    with patch("pilot.integrations.marketplace.Marketplace", return_value=marketplace):
+        response = client.get("/api/v1/marketplace/apps")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body[0]["is_first_party"] is True
+    assert body[0]["owner"] == "azizios011"
+    assert body[0]["repo"] == "https://github.com/azizios011/erpnext-Compatible_windows.git"
+    assert body[0]["branch"] == "axeane_kompta"
+    assert body[0]["commit"] == ""
+
+
 def test_marketplace_reports_an_unreadable_registry_as_unavailable(tmp_path: Path) -> None:
     """A stale or tampered registry cache is a dependency failure, not a server
     bug - the reason has to reach the caller so it is fixable."""

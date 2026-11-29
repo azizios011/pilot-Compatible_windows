@@ -81,6 +81,43 @@ def test_checkout_of_a_clean_repo_stashes_nothing(tmp_path: Path) -> None:
     assert GitRepo(path)._run("stash", "list").stdout.strip() == ""
 
 
+# axeane: branch-tip updates for our forks do not consult upstream releases.
+def test_manifest_marketplace_app_uses_branch_head_without_registry_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pilot.axeane.forks import ForkManifest
+
+    app = _FakeApp(tmp_path / "app")
+    app.config.name = "erpnext"
+    app.config.repo = ForkManifest.load().apps["erpnext"].repo
+    app.config.branch = "axeane_kompta"
+    repository = AppRepository(app)
+    monkeypatch.setattr(
+        "pilot.integrations.marketplace.Marketplace.registry_by_name",
+        lambda: pytest.fail("manifest forks must not access the upstream registry"),
+    )
+    monkeypatch.setattr(GitRepo, "remote_branch_sha", lambda self, branch: "a" * 40)
+
+    assert repository.marketplace_entry["fork_manifest"] is True
+    assert repository.update_target() == RevisionPin(kind="commit", ref="a" * 40)
+
+
+# axeane: a fork default branch is found when remote HEAD symref is unavailable.
+def test_fork_default_branch_is_used_for_remote_branch_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pilot.axeane.forks import ForkManifest
+
+    repository = AppRepository(_FakeApp(Path("/unused")))
+    fork = ForkManifest.load().frappe
+    monkeypatch.setattr(AppRepository, "remote_url", property(lambda self: fork.repo))
+    monkeypatch.setattr(AppRepository, "git_env", property(lambda self: {}))
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *args, **kwargs: type("Result", (), {"stdout": ""})(),
+    )
+
+    assert repository.get_default_branch() == fork.branch
+
+
 @pytest.fixture
 def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Records the git command lines AppRepository would have run."""

@@ -8,6 +8,7 @@ from typing import Literal
 
 from pilot._vendor.packaging.specifiers import InvalidSpecifier, SpecifierSet
 from pilot._vendor.packaging.version import InvalidVersion, Version
+from pilot.axeane.forks import ForkManifest
 from pilot.exceptions import AppNotFoundError, DependencyResolutionError
 
 if typing.TYPE_CHECKING:
@@ -25,6 +26,7 @@ class Resolver:
     frappe_version: str
     required_version: str
     is_installable: bool
+    is_first_party: bool = False
     dependencies: dict[str, str] = field(default_factory=dict)
     title: str = ""
     description: str = ""
@@ -34,6 +36,7 @@ class Resolver:
     stars: int | None = 0
     documentation: str = ""
     website: str = ""
+    owner: str = ""
     _registry: dict[str, list["Resolver"]] = field(default_factory=dict, init=False, repr=False)
 
     def to_dict(self) -> dict:
@@ -49,6 +52,7 @@ class Resolver:
             "required_version": self.required_version,
             "dependencies": self.dependencies,
             "is_installable": self.is_installable,
+            "is_first_party": self.is_first_party,
             "title": self.title,
             "description": self.description,
             "logo_url": self.logo_url,
@@ -57,6 +61,7 @@ class Resolver:
             "stars": self.stars,
             "documentation": self.documentation,
             "website": self.website,
+            "owner": self.owner,
         }
 
     def _resolve(
@@ -120,9 +125,8 @@ class Marketplace:
     frappe_version: str = field(default="", init=False)
 
     def __post_init__(self):
+        # axeane: resolve compatibility from installed package metadata only.
         self.frappe_version = self.get_current_frappe_version()
-        # Snapshot at construction so callers see a consistent registry for this instance.
-        self._registry = self._load_registry()
 
     @staticmethod
     def _load_registry() -> list[dict]:
@@ -226,32 +230,65 @@ class Marketplace:
             documentation=app.get("documentation", ""),
             website=app.get("website", ""),
             is_installable=is_installable,
+            is_first_party=app.get("is_first_party", False),
+            owner=app.get("owner", ""),
         )
 
+    # axeane: the manifest controls app membership without upstream registry access.
     def read_all_apps(self) -> list[Resolver]:
-        """A resolver for every app compatible with the bench."""
-        resolvers = []
+        """List the manifest apps without relying on the upstream registry or network."""
+        manifest = ForkManifest.load()
+        return self._read_manifest_apps(manifest)
+
+    def _read_manifest_apps(self, manifest: ForkManifest) -> list[Resolver]:
+        """Create resolvers only for manifest apps and link their dependencies."""
+        resolvers: list[Resolver] = []
         dependency_lookup: dict[str, list[Resolver]] = {}
         current_frappe = Version(self.frappe_version)
 
-        for app in self._registry:
-            releases = self.releases(app["name"])
-            compatible = self._preferred_channel(
-                [r for r in releases if self._is_compatible(r, current_frappe)]
-            )
-            best_match = compatible[0] if compatible else None
-            display_release = best_match or (releases[0] if releases else {})
+        for name, entry in manifest.apps.items():
+            release = self._synthesize_release(entry)
+            app = {
+                "name": name,
+                "repo": entry.repo,
+                "owner": manifest.owner,
+                "is_first_party": True,
+                "title": entry.title,
+                "description": entry.description,
+                "category": entry.category,
+                "stars": 0,
+                "categories": [],
+                "logo_url": "",
+                "documentation": "",
+                "website": "",
+            }
+            is_installable = self._is_compatible(release, current_frappe)
+            resolver = self._make_resolver(app, release, is_installable=is_installable)
+            resolvers.append(resolver)
 
-            resolvers.append(self._make_resolver(app, display_release, is_installable=bool(best_match)))
-
-            if compatible:
-                dependency_lookup[app["name"]] = [
-                    self._make_resolver(app, r, is_installable=True) for r in compatible
-                ]
+            if is_installable:
+                dependency_lookup[name] = [resolver]
 
         for resolver in resolvers:
             resolver._registry = dependency_lookup
         return resolvers
+
+    # axeane: this release follows the fork branch and deliberately has no pin.
+    def _synthesize_release(self, entry) -> dict:
+        """Build one release dict from a manifest fork entry.
+
+        No pinned commit: the empty string installs the branch head, which every
+        clone/install path accepts. The installed Frappe version supplies a valid
+        version for dependency resolution.
+        """
+        return {
+            "branch": entry.branch,
+            "commit": "",
+            "version": Version(self.frappe_version).public,
+            "channel": "stable",
+            "frappe_core": entry.frappe_core,
+            "dependencies": entry.dependencies,
+        }
 
     @staticmethod
     def _preferred_channel(compatible: list[dict]) -> list[dict]:
@@ -259,10 +296,33 @@ class Marketplace:
         stable = [r for r in compatible if r.get("channel") != "nightly"]
         return stable or compatible
 
+    def _read_registry_apps(self) -> list[Resolver]:
+        """Create resolvers for direct lookups outside the manifest listing."""
+        registry_apps = self._load_registry()
+        resolvers: list[Resolver] = []
+        dependency_lookup: dict[str, list[Resolver]] = {}
+        current_frappe = Version(self.frappe_version)
+
+        for app in registry_apps:
+            releases = self.releases(app["name"])
+            compatible = [release for release in releases if self._is_compatible(release, current_frappe)]
+            display_release = self._preferred_channel(compatible) or releases
+            resolver = self._make_resolver(app, display_release[0] if display_release else {}, bool(compatible))
+            resolvers.append(resolver)
+            if compatible:
+                dependency_lookup[app["name"]] = [
+                    self._make_resolver(app, release, True) for release in compatible
+                ]
+
+        for resolver in resolvers:
+            resolver._registry = dependency_lookup
+        return resolvers
+
     def find_app(self, name: str) -> Resolver:
-        """Look up a marketplace app by name, or raise AppNotFoundError - the
-        single place every caller resolves a marketplace name to its Resolver."""
+        """Find a manifest app offline, or use the registry for direct non-listing lookups."""
         resolver = next((r for r in self.read_all_apps() if r.app == name), None)
+        if resolver is None:
+            resolver = next((r for r in self._read_registry_apps() if r.app == name), None)
         if resolver is None:
             raise AppNotFoundError(f"'{name}' not found in marketplace.")
         return resolver

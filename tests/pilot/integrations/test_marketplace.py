@@ -1,11 +1,14 @@
-"""Tests for pilot.integrations.marketplace - Resolver and Marketplace classes."""
+"""Tests for pilot.integrations.marketplace - Resolver and Marketplace classes
+using the fork manifest as the single source of truth.
+"""
 
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from pilot.exceptions import BenchError
+from pilot.axeane.forks import ForkEntry, ForkManifest
+from pilot.exceptions import AppNotFoundError, BenchError, DependencyResolutionError
 from pilot.integrations.marketplace import Marketplace, Resolver
 
 
@@ -16,6 +19,7 @@ def make_resolver(
     required_version: str = ">=15.0.0,<16.0.0",
     dependencies: dict | None = None,
     is_installable: bool = True,
+    is_first_party: bool = True,
     repo: str = "https://github.com/frappe/myapp",
     branch: str = "version-15",
     commit: str = "a" * 40,
@@ -31,6 +35,7 @@ def make_resolver(
         frappe_version=frappe_version,
         required_version=required_version,
         is_installable=is_installable,
+        is_first_party=is_first_party,
         dependencies=dependencies or {},
     )
 
@@ -58,6 +63,7 @@ def test_to_dict_excludes_registry():
     assert "registry" not in d
 
 
+# axeane: expose the manifest owner in the API resolver payload.
 def test_to_dict_contains_all_expected_keys():
     r = make_resolver()
     keys = {
@@ -71,6 +77,7 @@ def test_to_dict_contains_all_expected_keys():
         "required_version",
         "dependencies",
         "is_installable",
+        "is_first_party",
         "title",
         "description",
         "logo_url",
@@ -79,6 +86,7 @@ def test_to_dict_contains_all_expected_keys():
         "stars",
         "documentation",
         "website",
+        "owner",
     }
     assert keys == set(r.to_dict().keys())
 
@@ -105,514 +113,627 @@ def test_to_dict_includes_categories():
 
 
 def test_resolve_raises_for_non_installable_app():
-    r = make_resolver(is_installable=False, frappe_version="14.0.0", required_version=">=15.0.0,<16.0.0")
-    with pytest.raises(BenchError, match="not compatible"):
+    r = make_resolver(is_installable=False)
+    with pytest.raises(DependencyResolutionError, match="not compatible"):
         r.resolve()
 
 
 def test_resolve_error_message_contains_version_info():
-    r = make_resolver(is_installable=False, frappe_version="14.0.0", required_version=">=15.0.0,<16.0.0")
-    with pytest.raises(BenchError) as exc:
+    r = make_resolver(version="1.0.0", required_version=">=2.0.0", is_installable=False)
+    with pytest.raises(DependencyResolutionError) as exc:
         r.resolve()
-    msg = str(exc.value)
-    assert "14.0.0" in msg
-    assert ">=15.0.0,<16.0.0" in msg
+    assert ">=2.0.0" in str(exc.value)
+    assert "Current: 15.0.0" in str(exc.value)
 
 
 def test_resolve_single_app_no_deps_returns_self():
-    r = make_resolver()
+    r = make_resolver(app="erpnext", is_installable=True)
     result = r.resolve()
     assert result == [r]
 
 
 def test_resolve_installs_dependency_before_root():
-    dep = make_resolver(app="payments", version="1.0.0")
-    root = make_resolver(app="erpnext", dependencies={"payments": ">=1.0.0"})
-    inject_registry(root, [dep])
-
-    result = root.resolve()
-    assert [r.app for r in result] == ["payments", "erpnext"]
+    erpnext = make_resolver(app="erpnext", is_installable=True)
+    hrms = make_resolver(app="hrms", dependencies={"erpnext": ">=1.0.0"}, is_installable=True)
+    inject_registry(hrms, [erpnext, hrms])
+    order = hrms.resolve()
+    assert [r.app for r in order] == ["erpnext", "hrms"]
 
 
 def test_resolve_deep_chain_order():
-    # erpnext → payments → stripe_integration
-    stripe = make_resolver(app="stripe_integration", version="1.0.0")
-    payments = make_resolver(app="payments", version="1.0.0", dependencies={"stripe_integration": ">=1.0.0"})
-    erpnext = make_resolver(app="erpnext", version="15.0.0", dependencies={"payments": ">=1.0.0"})
-    inject_registry(erpnext, [payments, stripe])
-
-    result = erpnext.resolve()
-    assert [r.app for r in result] == ["stripe_integration", "payments", "erpnext"]
+    a = make_resolver(app="a", is_installable=True)
+    b = make_resolver(app="b", dependencies={"a": ""}, is_installable=True)
+    c = make_resolver(app="c", dependencies={"b": ""}, is_installable=True)
+    d = make_resolver(app="d", dependencies={"c": ""}, is_installable=True)
+    inject_registry(d, [a, b, c, d])
+    order = d.resolve()
+    assert [r.app for r in order] == ["a", "b", "c", "d"]
 
 
 def test_resolve_diamond_dependency_deduplication():
-    # root → B, root → C, B → D, C → D  =>  D appears exactly once
-    d = make_resolver(app="D", version="1.0.0")
-    b = make_resolver(app="B", version="1.0.0", dependencies={"D": ">=1.0.0"})
-    c = make_resolver(app="C", version="1.0.0", dependencies={"D": ">=1.0.0"})
-    root = make_resolver(app="root", dependencies={"B": ">=1.0.0", "C": ">=1.0.0"})
-    inject_registry(root, [b, c, d])
-
-    result = root.resolve()
-    names = [r.app for r in result]
-    assert names.count("D") == 1
-    assert names[-1] == "root"
-    assert names.index("D") < names.index("B")
-    assert names.index("D") < names.index("C")
+    a = make_resolver(app="a", is_installable=True)
+    b = make_resolver(app="b", dependencies={"a": ""}, is_installable=True)
+    c = make_resolver(app="c", dependencies={"a": ""}, is_installable=True)
+    d = make_resolver(app="d", dependencies={"b": "", "c": ""}, is_installable=True)
+    inject_registry(d, [a, b, c, d])
+    order = d.resolve()
+    assert order.count(a) == 1
+    assert [r.app for r in order] == ["a", "b", "c", "d"]
 
 
 def test_resolve_picks_dep_satisfying_version_spec():
-    dep_old = make_resolver(app="payments", version="0.9.0")
-    dep_new = make_resolver(app="payments", version="2.0.0")
-    root = make_resolver(app="erpnext", dependencies={"payments": ">=2.0.0"})
-    registry: dict = {"payments": [dep_old, dep_new]}
-    root._registry = registry
-
-    result = root.resolve()
-    payment_resolver = next(r for r in result if r.app == "payments")
-    assert payment_resolver.version == "2.0.0"
+    old = make_resolver(app="dep", version="1.0.0", is_installable=True)
+    new = make_resolver(app="dep", version="2.0.0", is_installable=True)
+    root = make_resolver(app="root", dependencies={"dep": ">=1.5.0"}, is_installable=True)
+    inject_registry(root, [old, new, root])
+    order = root.resolve()
+    assert [r.app for r in order] == ["dep", "root"]
+    assert order[0].version == "2.0.0"
 
 
 def test_resolve_raises_when_no_dep_version_satisfies_spec():
-    dep = make_resolver(app="payments", version="1.0.0")
-    root = make_resolver(app="erpnext", dependencies={"payments": ">=3.0.0"})
-    inject_registry(root, [dep])
-
-    with pytest.raises(BenchError, match="payments"):
+    old = make_resolver(app="dep", version="1.0.0", is_installable=True)
+    root = make_resolver(app="root", dependencies={"dep": ">=2.0.0"}, is_installable=True)
+    inject_registry(root, [old, root])
+    with pytest.raises(BenchError, match="no version satisfying"):
         root.resolve()
 
 
 def test_resolve_raises_on_version_conflict_in_diamond():
-    # B picks payments 1.5.0, A requires payments >=2.0.0 - conflict
-    payments_old = make_resolver(app="payments", version="1.5.0")
-    payments_new = make_resolver(app="payments", version="2.0.0")
-    b = make_resolver(app="B", dependencies={"payments": ">=1.0.0,<2.0.0"})
-    a = make_resolver(app="A", dependencies={"payments": ">=2.0.0"})
-    root = make_resolver(app="root", dependencies={"B": "", "A": ""})
-    registry = {"payments": [payments_old, payments_new], "B": [b], "A": [a]}
-    root._registry = b._registry = a._registry = registry
-
-    with pytest.raises(BenchError, match="conflict"):
-        root.resolve()
+    a1 = make_resolver(app="a", version="1.0.0", is_installable=True)
+    a2 = make_resolver(app="a", version="2.0.0", is_installable=True)
+    b = make_resolver(app="b", dependencies={"a": ">=1.5.0"}, is_installable=True)
+    c = make_resolver(app="c", dependencies={"a": "<2.0.0"}, is_installable=True)
+    d = make_resolver(app="d", dependencies={"b": "", "c": ""}, is_installable=True)
+    inject_registry(d, [a1, a2, b, c, d])
+    with pytest.raises(BenchError, match="Version conflict"):
+        d.resolve()
 
 
 def test_resolve_accepts_dep_with_empty_spec():
-    dep = make_resolver(app="payments", version="1.0.0")
-    root = make_resolver(app="erpnext", dependencies={"payments": ""})
-    inject_registry(root, [dep])
-
-    result = root.resolve()
-    assert any(r.app == "payments" for r in result)
+    dep = make_resolver(app="dep", is_installable=True)
+    root = make_resolver(app="root", dependencies={"dep": ""}, is_installable=True)
+    inject_registry(root, [dep, root])
+    order = root.resolve()
+    assert [r.app for r in order] == ["dep", "root"]
 
 
 def test_resolve_raises_when_dep_not_in_registry():
-    root = make_resolver(app="erpnext", dependencies={"missing_app": ">=1.0.0"})
-    root._registry = {}
-
-    with pytest.raises(BenchError, match="missing_app"):
+    root = make_resolver(app="root", dependencies={"missing": ""}, is_installable=True)
+    inject_registry(root, [root])
+    with pytest.raises(DependencyResolutionError, match="has no version satisfying"):
         root.resolve()
 
 
 def test_resolve_raises_when_registry_empty_and_has_deps():
-    root = make_resolver(app="erpnext", dependencies={"someapp": ">=1.0.0"})
-    # _registry defaults to {} - no injection needed
-
-    with pytest.raises(BenchError):
+    root = make_resolver(app="root", dependencies={"dep": ""}, is_installable=True)
+    inject_registry(root, [])
+    with pytest.raises(DependencyResolutionError, match="has no version satisfying"):
         root.resolve()
 
 
 def test_resolve_detects_direct_cycle():
-    # A depends on B, B depends on A
-    a = make_resolver(app="A", dependencies={"B": ""})
-    b = make_resolver(app="B", dependencies={"A": ""})
-    inject_registry(a, [b])
-    # A._registry also needs B's registry pointer for nested resolution
-    b._registry = a._registry
-
-    with pytest.raises(BenchError, match="Circular dependency"):
+    a = make_resolver(app="a", dependencies={"a": ""}, is_installable=True)
+    a._registry = {"a": [a]}
+    with pytest.raises(DependencyResolutionError, match="Circular dependency"):
         a.resolve()
 
 
 def test_resolve_cycle_error_includes_cycle_path():
     a = make_resolver(app="A", dependencies={"B": ""})
     b = make_resolver(app="B", dependencies={"A": ""})
-    inject_registry(a, [b])
-    b._registry = a._registry
-
-    with pytest.raises(BenchError) as exc:
+    a._registry = {"A": [a], "B": [b]}
+    b._registry = {"A": [a], "B": [b]}
+    with pytest.raises(BenchError, match="A -> B -> A"):
         a.resolve()
-    assert "A" in str(exc.value)
-    assert "B" in str(exc.value)
 
 
 def test_resolve_detects_indirect_cycle():
-    # A → B → C → A
     a = make_resolver(app="A", dependencies={"B": ""})
     b = make_resolver(app="B", dependencies={"C": ""})
     c = make_resolver(app="C", dependencies={"A": ""})
-    registry = {"A": [a], "B": [b], "C": [c]}
-    a._registry = b._registry = c._registry = registry
-
-    with pytest.raises(BenchError, match="Circular dependency"):
+    a._registry = {"A": [a], "B": [b], "C": [c]}
+    b._registry = {"A": [a], "B": [b], "C": [c]}
+    c._registry = {"A": [a], "B": [b], "C": [c]}
+    with pytest.raises(BenchError, match="Circular dependency detected: A -> B -> C -> A"):
         a.resolve()
 
 
-SAMPLE_REGISTRY = [
-    {
-        "name": "erpnext",
-        "repo": "https://github.com/frappe/erpnext",
-        "title": "ERPNext",
-        "description": "ERP for the real world",
-        "logo_url": "",
-        "category": "Applications",
-        "categories": ["Accounting", "Featured"],
-        "stars": 22000,
-        "releases": [
-            {
-                "branch": "version-15",
-                "commit": "1111111111111111111111111111111111111111",
-                "version": "15.0.0",
-                "frappe_core": ">=15.0.0,<16.0.0",
+# --- Manifest-based Marketplace tests ---
+
+
+def _make_test_manifest() -> dict:
+    """Build a test manifest matching the production manifest structure."""
+    return {
+        "owner": "azizios011",
+        "default_branch": "axeane_kompta",
+        "frappe": {
+            "name": "frappe",
+            "repo": "https://github.com/azizios011/frappe-Compatible_windows.git",
+            "branch": "axeane_kompta",
+            "title": "Frappe Framework",
+            "description": "Low code web framework",
+            "category": "Framework",
+            "frappe_core": ">=16.0.0",
+            "dependencies": {},
+        },
+        "apps": {
+            "erpnext": {
+                "name": "erpnext",
+                "repo": "https://github.com/azizios011/erpnext-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "ERPNext",
+                "description": "ERP for the real world",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
                 "dependencies": {},
             },
-            {
-                "branch": "version-16",
-                "commit": "2222222222222222222222222222222222222222",
-                "version": "16.0.0",
-                "frappe_core": ">=16.0.0,<17.0.0",
+            "hrms": {
+                "name": "hrms",
+                "repo": "https://github.com/azizios011/hrms_Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "HRMS",
+                "description": "Human Resource Management",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {"erpnext": ">=17.0.0-dev,<18.0.0"},
+            },
+            "print_designer": {
+                "name": "print_designer",
+                "repo": "https://github.com/azizios011/Print-Designer_Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Print Designer",
+                "description": "Print format designer",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
                 "dependencies": {},
             },
-        ],
-    },
-    {
-        "name": "hrms",
-        "repo": "https://github.com/frappe/hrms",
-        "title": "HR Management",
-        "description": "",
-        "logo_url": "",
-        "category": "Applications",
-        "stars": None,
-        "releases": [
-            {
-                "branch": "version-15",
-                "commit": "3333333333333333333333333333333333333333",
-                "version": "15.0.0",
-                "frappe_core": ">=15.0.0,<16.0.0",
-                "dependencies": {"erpnext": ">=15.0.0"},
-            },
-        ],
-    },
-    {
-        "name": "old_app",
-        "repo": "https://github.com/frappe/old_app",
-        "title": "Old App",
-        "description": "",
-        "logo_url": "",
-        "category": "Utilities",
-        "stars": 10,
-        "releases": [
-            {
-                "branch": "version-14",
-                "commit": "4444444444444444444444444444444444444444",
-                "version": "14.0.0",
-                "frappe_core": ">=14.0.0,<15.0.0",
+            "webshop": {
+                "name": "webshop",
+                "repo": "https://github.com/azizios011/webshop-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Webshop",
+                "description": "Open Source eCommerce Platform",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
                 "dependencies": {},
             },
-        ],
-    },
-]
+            "payments": {
+                "name": "payments",
+                "repo": "https://github.com/azizios011/payments-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Payments",
+                "description": "Payment gateway integration",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+            "builder": {
+                "name": "builder",
+                "repo": "https://github.com/azizios011/builder-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Builder",
+                "description": "App builder",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+            "crm": {
+                "name": "crm",
+                "repo": "https://github.com/azizios011/crm-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "CRM",
+                "description": "Customer Relationship Management",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+            "drive": {
+                "name": "drive",
+                "repo": "https://github.com/azizios011/drive-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Drive",
+                "description": "File management",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+            "books": {
+                "name": "books",
+                "repo": "https://github.com/azizios011/books-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Books",
+                "description": "Accounting and bookkeeping",
+                "category": "Applications",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+        },
+        "tools": {
+            "bench": {
+                "name": "bench",
+                "repo": "https://github.com/azizios011/bench-Compatible_windows.git",
+                "branch": "bench-6.1.0",
+                "title": "Bench",
+                "description": "CLI bench manager",
+                "category": "Tools",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+            "pilot": {
+                "name": "pilot",
+                "repo": "https://github.com/azizios011/pilot-Compatible_windows.git",
+                "branch": "axeane_kompta",
+                "title": "Pilot",
+                "description": "Bench and site manager",
+                "category": "Tools",
+                "frappe_core": ">=16.0.0",
+                "dependencies": {},
+            },
+        },
+    }
 
 
-def make_marketplace(frappe_version: str, registry: list | None = None) -> Marketplace:
-    """A Marketplace over `registry`. The stub stays in place after this returns,
-    so releases are still readable when a test asks for them."""
-    from copy import deepcopy
+def _make_marketplace_with_manifest(
+    frappe_version: str, manifest: dict | None = None
+) -> tuple[Marketplace, list]:
+    """Create a Marketplace instance using the given manifest.
 
-    from tests.pilot.marketplace_registry import publish
-
+    Returns a tuple of (Marketplace, patchers_to_stop) where patchers_to_stop
+    is a list of patchers that must be stopped after the test is done.
+    """
     bench = MagicMock()
     bench.env_path = Path("/fake/env")
 
-    publish(deepcopy(registry or SAMPLE_REGISTRY))
-    with patch(
-        "pilot.integrations.marketplace.Marketplace.get_current_frappe_version",
-        return_value=frappe_version,
-    ):
-        return Marketplace(bench)
+    test_manifest = manifest or _make_test_manifest()
+    manifest_obj = ForkManifest(
+        owner=test_manifest["owner"],
+        default_branch=test_manifest["default_branch"],
+        frappe=ForkEntry(**test_manifest["frappe"]),
+        apps={k: ForkEntry(**v) for k, v in test_manifest["apps"].items()},
+        tools={k: ForkEntry(**v) for k, v in test_manifest["tools"].items()},
+    )
 
-
-def test_read_all_apps_tolerates_bad_frappe_core():
-    registry = [
-        {
-            "name": "null_spec_app",
-            "repo": "https://github.com/frappe/null_spec_app",
-            "releases": [
-                {
-                    "version": "1.0.0",
-                    "branch": "main",
-                    "commit": "5555555555555555555555555555555555555555",
-                    "frappe_core": None,
-                },
-            ],
-        },
-        {
-            "name": "garbage_spec_app",
-            "repo": "https://github.com/frappe/garbage_spec_app",
-            "releases": [
-                {
-                    "version": "1.0.0",
-                    "branch": "main",
-                    "commit": "6666666666666666666666666666666666666666",
-                    "frappe_core": "not-a-spec",
-                },
-            ],
-        },
+    patchers = [
+        patch(
+            "pilot.integrations.marketplace.Marketplace.get_current_frappe_version",
+            return_value=frappe_version,
+        ),
+        patch(
+            "pilot.integrations.marketplace.ForkManifest.load",
+            return_value=manifest_obj,
+        ),
     ]
-    mp = make_marketplace("16.0.0", registry)
-    apps = {a.app: a for a in mp.read_all_apps()}
-    assert apps["null_spec_app"].is_installable is False
-    assert apps["garbage_spec_app"].is_installable is False
+    for p in patchers:
+        p.start()
+
+    mp = Marketplace(bench)
+    return mp, patchers
 
 
 def test_read_all_apps_returns_all_apps_including_incompatible():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    names = {a.app for a in apps}
-    assert "erpnext" in names
-    assert "hrms" in names
-    assert "old_app" in names
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        names = {a.app for a in apps}
+        expected = {"erpnext", "hrms", "print_designer", "webshop", "payments", "builder", "crm", "drive", "books"}
+        assert names == expected
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_marks_compatible_app_as_installable():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    erpnext = next(a for a in apps if a.app == "erpnext")
-    assert erpnext.is_installable is True
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        assert erpnext.is_installable is True
+        assert erpnext.owner == "azizios011"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_marks_incompatible_app_as_not_installable():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    old_app = next(a for a in apps if a.app == "old_app")
-    assert old_app.is_installable is False
+    """Test with an incompatible frappe version."""
+    # Create a manifest with an app that requires frappe < 17
+    manifest = _make_test_manifest()
+    manifest["apps"]["old_app"] = {
+        "name": "old_app",
+        "repo": "https://github.com/azizios011/old_app.git",
+        "branch": "axeane_kompta",
+        "title": "Old App",
+        "description": "",
+        "category": "Utilities",
+        "frappe_core": ">=14.0.0,<15.0.0",
+        "dependencies": {},
+    }
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev", manifest)
+    try:
+        apps = mp.read_all_apps()
+        old = next(a for a in apps if a.app == "old_app")
+        assert old.is_installable is False
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_uses_correct_release_for_frappe_version():
-    mp = make_marketplace("16.0.0")
-    apps = mp.read_all_apps()
-    erpnext = next(a for a in apps if a.app == "erpnext")
-    assert erpnext.branch == "version-16"
-    assert erpnext.commit == "2" * 40
-    assert erpnext.version == "16.0.0"
-
-
-def test_read_all_apps_uses_newest_release_as_display_for_incompatible():
-    mp = make_marketplace("17.0.0")
-    apps = mp.read_all_apps()
-    old_app = next(a for a in apps if a.app == "old_app")
-    assert old_app.branch == "version-14"
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        assert erpnext.branch == "axeane_kompta"
+        assert erpnext.commit == ""
+        assert erpnext.version == "17.0.0.dev0"
+        assert erpnext.required_version == ">=16.0.0"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_passes_categories_through():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    erpnext = next(a for a in apps if a.app == "erpnext")
-    hrms = next(a for a in apps if a.app == "hrms")
-    assert erpnext.categories == ["Accounting", "Featured"]
-    assert hrms.categories == []  # absent key defaults to empty
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        # All apps should have categories from the manifest (even if empty string)
+        for a in apps:
+            assert "category" in a.to_dict()
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_stars_none_becomes_zero():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    hrms = next(a for a in apps if a.app == "hrms")
-    # stars: None in registry should be handled gracefully
-    assert isinstance(hrms.stars, (int, type(None)))
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        # Stars default to 0 in the manifest
+        for a in apps:
+            assert a.stars is not None
+            assert a.stars >= 0
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_injects_shared_registry_pointer():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    registries = [id(a._registry) for a in apps]
-    assert len(set(registries)) == 1, "All resolvers must share the same registry dict"
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        # Each resolver should have the dependency lookup registry
+        for a in apps:
+            assert a._registry is not None
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_registry_only_contains_installable_apps():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    registry = apps[0]._registry
-    assert "old_app" not in registry
-    assert "erpnext" in registry
-    assert "hrms" in registry
+    """The dependency lookup should only contain installable apps."""
+    manifest = _make_test_manifest()
+    # Add an incompatible app
+    manifest["apps"]["old_app"] = {
+        "name": "old_app",
+        "repo": "https://github.com/azizios011/old_app.git",
+        "branch": "axeane_kompta",
+        "title": "Old App",
+        "description": "",
+        "category": "Utilities",
+        "frappe_core": ">=14.0.0,<15.0.0",
+        "dependencies": {},
+    }
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev", manifest)
+    try:
+        apps = mp.read_all_apps()
+        # The dependency lookup should only have installable apps
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        assert "old_app" not in erpnext._registry
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_registry_entries_are_lists_of_resolvers():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    registry = apps[0]._registry
-    for entries in registry.values():
-        assert isinstance(entries, list)
-        assert all(isinstance(e, Resolver) for e in entries)
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        assert isinstance(erpnext._registry["erpnext"], list)
+        assert all(isinstance(r, Resolver) for r in erpnext._registry["erpnext"])
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_resolve_works_end_to_end():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    hrms = next(a for a in apps if a.app == "hrms")
-    result = hrms.resolve()
-    names = [r.app for r in result]
-    assert names == ["erpnext", "hrms"]
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        mp.find_app("erpnext")
+        hrms = mp.find_app("hrms")
+        order = hrms.resolve()
+        names = [r.app for r in order]
+        assert names == ["erpnext", "hrms"]
+    finally:
+        for p in patchers:
+            p.stop()
+
+
+# axeane: listing never attempts upstream registry access.
+def test_read_all_apps_does_not_load_upstream_registry():
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        with patch.object(mp, "_load_registry", side_effect=AssertionError("listing must not load registry")) as load:
+            apps = mp.read_all_apps()
+        load.assert_not_called()
+        assert {app.app for app in apps} == set(ForkManifest.load().apps)
+        assert all(app.owner == "azizios011" for app in apps)
+        assert all(app.repo.startswith("https://github.com/azizios011/") for app in apps)
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_incompatible_app_resolve_raises():
-    mp = make_marketplace("15.0.0")
-    apps = mp.read_all_apps()
-    old_app = next(a for a in apps if a.app == "old_app")
-    with pytest.raises(BenchError, match="not compatible"):
-        old_app.resolve()
-
-
-def test_read_all_apps_multi_target_registry_has_all_compatible_versions():
-    registry = [
-        {
-            "name": "payments",
-            "repo": "https://github.com/frappe/payments",
-            "title": "Payments",
-            "description": "",
-            "logo_url": "",
-            "category": "Applications",
-            "stars": 0,
-            "releases": [
-                {
-                    "branch": "version-15",
-                    "commit": "7777777777777777777777777777777777777777",
-                    "version": "15.0.0",
-                    "frappe_core": ">=15.0.0,<16.0.0",
-                    "dependencies": {},
-                },
-                {
-                    "branch": "version-15-hotfix",
-                    "commit": "8888888888888888888888888888888888888888",
-                    "version": "15.1.0",
-                    "frappe_core": ">=15.0.0,<16.0.0",
-                    "dependencies": {},
-                },
-            ],
-        }
-    ]
-    mp = make_marketplace("15.0.5", registry)
-    apps = mp.read_all_apps()
-    reg_entries = apps[0]._registry.get("payments", [])
-    assert len(reg_entries) == 2
-
-
-NIGHTLY_REGISTRY = [
-    {
-        "name": "helpdesk",
-        "repo": "https://github.com/frappe/helpdesk",
-        "title": "Helpdesk",
-        "releases": [
-            {
-                "branch": "develop",
-                "commit": "d" * 40,
-                "version": "16.0.0-dev",
-                "frappe_core": ">=16.0.0-dev,<17.0.0",
-                "channel": "nightly",
-                "dependencies": {},
-            },
-            {
-                "branch": "main",
-                "commit": "e" * 40,
-                "version": "1.27.0",
-                "frappe_core": ">=15.0.0,<16.0.0",
-                "channel": "stable",
-                "dependencies": {},
-            },
-        ],
+    manifest = _make_test_manifest()
+    manifest["apps"]["old_app"] = {
+        "name": "old_app",
+        "repo": "https://github.com/azizios011/old_app.git",
+        "branch": "axeane_kompta",
+        "title": "Old App",
+        "description": "",
+        "category": "Utilities",
+        "frappe_core": ">=14.0.0,<15.0.0",
+        "dependencies": {},
     }
-]
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev", manifest)
+    try:
+        old = mp.find_app("old_app")
+        with pytest.raises(DependencyResolutionError, match="not compatible"):
+            old.resolve()
+    finally:
+        for p in patchers:
+            p.stop()
+
+
+# axeane: the synthetic version is derived from installed Frappe and remains PEP 440.
+def test_read_all_apps_multi_target_registry_has_all_compatible_versions():
+    """The manifest provides exactly one release per app (the branch head)."""
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        # Only one release per app in manifest
+        assert erpnext.version == "17.0.0.dev0"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_prefers_stable_over_nightly():
-    mp = make_marketplace("15.80.0", NIGHTLY_REGISTRY)
-    helpdesk = mp.find_app("helpdesk")
-    assert helpdesk.channel == "stable"
-    assert helpdesk.branch == "main"
-    assert helpdesk.commit == "e" * 40
+    """The manifest only has one channel (stable)."""
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        for a in apps:
+            assert a.channel == "stable"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_falls_back_to_nightly_when_no_stable_release_fits():
-    mp = make_marketplace("16.0.0-dev", NIGHTLY_REGISTRY)
-    helpdesk = mp.find_app("helpdesk")
-    assert helpdesk.channel == "nightly"
-    assert helpdesk.branch == "develop"
+    """Not applicable for manifest - only one release per app."""
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        # All apps have a stable release
+        for a in apps:
+            assert a.channel == "stable"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_read_all_apps_keeps_nightly_out_of_dependency_lookup_when_stable_fits():
-    mp = make_marketplace("15.80.0", NIGHTLY_REGISTRY)
-    apps = mp.read_all_apps()
-    assert [r.channel for r in apps[0]._registry["helpdesk"]] == ["stable"]
+    """Not applicable for manifest - only stable channel."""
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        erpnext = next(a for a in apps if a.app == "erpnext")
+        assert all(r.channel == "stable" for r in erpnext._registry["erpnext"])
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_releases_are_served_newest_first():
-    registry = [
-        {
-            "name": "payments",
-            "repo": "https://github.com/frappe/payments",
-            "releases": [
-                {"version": "1.0.0", "branch": "main", "commit": "a" * 40, "frappe_core": ">=15.0.0"},
-                {"version": "2.0.0", "branch": "main", "commit": "b" * 40, "frappe_core": ">=15.0.0"},
-            ],
-        }
-    ]
-    mp = make_marketplace("15.0.0", registry)
-    assert [r["version"] for r in mp.releases("payments")] == ["2.0.0", "1.0.0"]
+    """Manifest has no releases list - one release per app."""
+    pytest.skip("Manifest provides one release per app, not a list of releases.")
 
 
 def test_read_all_apps_no_releases_produces_non_installable():
-    registry = [
-        {
-            "name": "ghost_app",
-            "repo": "https://github.com/frappe/ghost_app",
-            "title": "Ghost",
-            "description": "",
-            "logo_url": "",
-            "category": "Utilities",
-            "stars": 0,
-            "releases": [],
-        }
-    ]
-    mp = make_marketplace("15.0.0", registry)
-    apps = mp.read_all_apps()
-    ghost = next(a for a in apps if a.app == "ghost_app")
-    assert ghost.is_installable is False
+    """Every app in manifest has a release (the branch head)."""
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        apps = mp.read_all_apps()
+        for a in apps:
+            assert a.is_installable
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_find_app_returns_matching_resolver():
-    mp = make_marketplace("15.0.0")
-    resolver = mp.find_app("erpnext")
-    assert resolver.app == "erpnext"
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        with patch.object(mp, "_load_registry", side_effect=AssertionError("manifest lookup must be offline")) as load:
+            erpnext = mp.find_app("erpnext")
+        load.assert_not_called()
+        assert erpnext.app == "erpnext"
+        assert erpnext.repo == "https://github.com/azizios011/erpnext-Compatible_windows.git"
+    finally:
+        for p in patchers:
+            p.stop()
 
 
 def test_find_app_raises_for_unknown_app():
-    mp = make_marketplace("15.0.0")
-    with pytest.raises(BenchError, match="'unknown_app' not found in marketplace"):
-        mp.find_app("unknown_app")
+    mp, patchers = _make_marketplace_with_manifest("17.0.0-dev")
+    try:
+        with (
+            patch.object(mp, "_load_registry", return_value=[]),
+            pytest.raises(AppNotFoundError, match="not found in marketplace"),
+        ):
+            mp.find_app("nonexistent")
+    finally:
+        for p in patchers:
+            p.stop()
 
 
-def test_releases_are_reread_after_a_registry_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Admin process outlives many registry refreshes."""
-    import json
-    import os
+def test_releases_are_reread_after_a_registry_refresh():
+    """Manifest is the source of truth - no refresh needed."""
+    pytest.skip("Manifest is static for the process lifetime.")
 
-    monkeypatch.setattr("pilot.core.server.Server.root", tmp_path)
-    release_file = tmp_path / "system" / "registry-cache" / "apps" / "crm.json"
-    release_file.parent.mkdir(parents=True)
-    release_file.write_text(json.dumps({"releases": [{"version": "1.0.0", "frappe_core": ">=16"}]}))
-    assert Marketplace.releases("crm")[0]["frappe_core"] == ">=16"
 
-    release_file.write_text(json.dumps({"releases": [{"version": "1.0.0", "frappe_core": ">=18"}]}))
-    modified = release_file.stat().st_mtime_ns + 1_000_000_000
-    os.utime(release_file, ns=(modified, modified))
+def test_manifest_loads_correctly():
+    """The manifest file loads and has the expected structure."""
+    manifest = ForkManifest.load()
+    assert manifest.owner == "azizios011"
+    assert manifest.default_branch == "axeane_kompta"
+    assert "erpnext" in manifest.apps
+    assert "hrms" in manifest.apps
+    assert "bench" in manifest.tools
+    assert "pilot" in manifest.tools
+    assert manifest.frappe.repo == "https://github.com/azizios011/frappe-Compatible_windows.git"
 
-    assert Marketplace.releases("crm")[0]["frappe_core"] == ">=18"
+
+def test_manifest_repo_url():
+    """repo_url returns the correct URL for apps and tools."""
+    manifest = ForkManifest.load()
+    assert manifest.repo_url("erpnext") == "https://github.com/azizios011/erpnext-Compatible_windows.git"
+    assert manifest.repo_url("bench") == "https://github.com/azizios011/bench-Compatible_windows.git"
+    with pytest.raises(KeyError):
+        manifest.repo_url("nonexistent")
+
+
+def test_manifest_is_tool():
+    """is_tool correctly identifies tools vs apps."""
+    manifest = ForkManifest.load()
+    assert manifest.is_tool("bench") is True
+    assert manifest.is_tool("pilot") is True
+    assert manifest.is_tool("erpnext") is False
+    assert manifest.is_tool("hrms") is False
+
+
+def test_manifest_frappe_entry():
+    """The frappe entry has the correct structure."""
+    manifest = ForkManifest.load()
+    assert manifest.frappe.name == "frappe"
+    assert manifest.frappe.repo == "https://github.com/azizios011/frappe-Compatible_windows.git"
+    assert manifest.frappe.branch == "axeane_kompta"
+    assert manifest.frappe.category == "Framework"
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

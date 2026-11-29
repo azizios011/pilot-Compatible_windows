@@ -68,7 +68,8 @@ class AppRepository:
         """The fixed revision this app would update to, or None (forward only). A marketplace
         app follows the registry's releases, or its branch tip with `follow_branch` or no release."""
         entry = None if self.app.config.follow_branch else self.marketplace_entry
-        release = self.newest_release(entry) if entry else None
+        # axeane: manifest apps have no pinned releases, so update to their branch head.
+        release = self.newest_release(entry) if entry and not entry.get("fork_manifest") else None
         if release is not None:
             is_newer = self._is_ahead_of_installed(release["commit"], release.get("version", ""))
             return RevisionPin.from_marketplace_release(release) if is_newer else None
@@ -97,10 +98,16 @@ class AppRepository:
 
     @property
     def marketplace_entry(self) -> dict | None:
-        """The registry entry describing this app's own repository, or None when
-        the app is unlisted or its repo is a fork of a listed one."""
+        """The manifest or registry entry describing this app's own repository."""
+        # axeane: identify our Marketplace forks without touching the network registry.
+        from pilot.axeane.forks import ForkManifest
         from pilot.integrations.git.base import same_repository
         from pilot.integrations.marketplace import Marketplace
+
+        manifest = ForkManifest.load()
+        entry = manifest.apps.get(self.app.config.name)
+        if entry and same_repository(self.app.config.repo, entry.repo):
+            return {"name": self.app.config.name, "repo": entry.repo, "fork_manifest": True}
 
         entry = Marketplace.registry_by_name().get(self.app.config.name)
         if not entry or not same_repository(self.app.config.repo, entry.get("repo", "")):
@@ -200,10 +207,17 @@ class AppRepository:
             timeout=10,
             env=environment,
         ).stdout
-        for candidate in ("develop", "master", "version-16", "version-15"):
+        # axeane: prefer the known fork default when remote HEAD has no symref.
+        from pilot.axeane.forks import ForkManifest
+
+        manifest = ForkManifest.load()
+        candidates = ["develop", "master", "version-16", "version-15"]
+        if manifest.is_fork_repo(remote):
+            candidates.insert(0, manifest.default_branch)
+        for candidate in candidates:
             if f"refs/heads/{candidate}" in refs:
                 return candidate
-        return "develop"
+        return manifest.default_branch if manifest.is_fork_repo(remote) else "develop"
 
     @staticmethod
     def is_commit_hash(ref: str) -> bool:

@@ -10,9 +10,21 @@ const frappe = (name, extra = {}) => ({
   ...extra,
 })
 
-test('isFrappeApp only matches repos under the frappe org', () => {
-  assert.equal(isFrappeApp({ repo: 'https://github.com/frappe/erpnext' }), true)
-  assert.equal(isFrappeApp({ repo: 'https://github.com/acme/erpnext' }), false)
+const fork = (name, extra = {}) => ({
+  name,
+  title: name.toUpperCase(),
+  repo: 'https://github.com/azizios011/' + name + '-Compatible_windows.git',
+  owner: 'azizios011',
+  ...extra,
+})
+
+// axeane: grouping uses the owner supplied by the backend manifest.
+test('isFrappeApp compares the repository owner with the backend manifest owner', () => {
+  assert.equal(isFrappeApp(fork('erpnext')), true)
+  assert.equal(isFrappeApp({ repo: 'https://github.com/azizios011/erpnext' }), false, 'no backend owner')
+  assert.equal(isFrappeApp({ repo: 'https://github.com/frappe/erpnext', owner: 'azizios011' }), false)
+  assert.equal(isFrappeApp({ repo: 'https://github.com/acme/erpnext', owner: 'azizios011' }), false)
+  assert.equal(isFrappeApp({ repo: 'https://github.com/AZIZIOS011/erpnext', owner: 'azizios011' }), true)
   assert.equal(isFrappeApp({}), false)
 })
 

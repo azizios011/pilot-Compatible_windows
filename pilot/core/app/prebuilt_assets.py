@@ -96,6 +96,11 @@ class PrebuiltAssets:
     @property
     def release_url(self) -> str | None:
         """The release download URL for the prebuilt assets, if any."""
+        # axeane: fork repos publish no Pilot-compatible prebuilt asset archives.
+        from pilot.axeane.forks import ForkManifest
+
+        if ForkManifest.load().is_fork_repo(self.app.config.repo):
+            return None
         from pilot.integrations.git.base import GitProviderError
         from pilot.integrations.git.github import parse_github_owner_repo
         from pilot.internal.git import GitRepo

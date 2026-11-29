@@ -8,6 +8,7 @@ from unittest.mock import ANY, MagicMock, PropertyMock, patch
 
 import pytest
 
+from pilot.axeane.forks import ForkManifest
 from pilot.config import (
     AppConfig,
     BenchConfig,
@@ -83,7 +84,7 @@ def test_a_new_supervisor_bench_is_not_sandboxed(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("options", "expected_branch"),
-    [({}, "version-16"), ({"frappe_branch": "develop"}, "develop")],
+    [({}, ForkManifest.load().frappe.branch), ({"frappe_branch": "develop"}, "develop")],
 )
 def test_new_command_persists_framework_branch(tmp_path: Path, options: dict, expected_branch: str) -> None:
     from pilot.commands.bench.create import NewCommand
@@ -97,7 +98,8 @@ def test_new_command_persists_framework_branch(tmp_path: Path, options: dict, ex
         data = tomllib.load(f)
     assert data["apps"][0] == {
         "name": "frappe",
-        "repo": "https://github.com/frappe/frappe",
+        # axeane: the default framework repo comes from the fork manifest
+        "repo": ForkManifest.load().frappe.repo,
         "branch": expected_branch,
     }
     assert BenchConfig.read(target).framework_app.branch == expected_branch

@@ -205,11 +205,12 @@ const submit = async () => {
     <TabButtons v-model="tab" :options="tabOptions" size="md" class="mb-4" />
 
     <div v-if="tab === 'public'" class="flex items-end gap-2">
+      <!-- axeane: show the fork URL form without removing GitHub import. -->
       <TextInput
         label="Repository URL"
         v-model="repo"
         class="flex-1"
-        placeholder="https://github.com/frappe/crm"
+        placeholder="https://github.com/azizios011/erpnext-Compatible_windows.git"
       />
       <Combobox
         v-if="fetched"

@@ -298,6 +298,41 @@ def test_branches_defaults_to_empty_list() -> None:
     assert config.apps[0].branches == []
 
 
+def test_default_framework_comes_from_the_fork_manifest() -> None:
+    from pilot.axeane.forks import ForkManifest
+
+    manifest = ForkManifest.load()
+    config = BenchConfig.default("manifest-bench")
+    assert config.framework_app.repo == manifest.frappe.repo
+    assert config.framework_app.branch == manifest.frappe.branch
+
+
+def test_framework_branches_offer_the_manifest_default_first() -> None:
+    from pilot.axeane.forks import ForkManifest
+    from pilot.config.bench import FRAMEWORK_BRANCHES
+
+    assert [ForkManifest.load().frappe.branch, "develop"] == FRAMEWORK_BRANCHES
+
+
+def test_wizard_flat_defaults_carry_the_manifest_framework() -> None:
+    from pilot.axeane.forks import ForkManifest
+
+    manifest = ForkManifest.load()
+    settings = BenchConfig.default_flat_settings()
+    assert settings["app_repo"] == manifest.frappe.repo
+    assert settings["app_branch"] == manifest.frappe.branch
+
+
+# axeane: fork defaults must not remove wizard customization.
+def test_custom_framework_repository_and_branch_remain_editable() -> None:
+    config = BenchConfig.from_flat(
+        "custom-framework",
+        {"app_repo": "https://github.com/acme/frappe.git", "app_branch": "feature/test"},
+    )
+    assert config.framework_app.repo == "https://github.com/acme/frappe.git"
+    assert config.framework_app.branch == "feature/test"
+
+
 def test_branches_parses_from_toml() -> None:
     data = copy.deepcopy(MINIMAL_VALID_DATA)
     data["apps"][0]["branch"] = "main"
@@ -732,7 +767,8 @@ def test_every_field_survives_a_round_trip(tmp_path: Path) -> None:
     config.watch_admin_js = True
     config.db_type = "postgres"
     config.default_branch = "develop"
-    config.apps[0].branches = ["version-16", "develop"]
+    # The active branch must be listed; the manifest supplies it via the default.
+    config.apps[0].branches = [config.apps[0].branch, "develop"]
 
     config.mariadb.host = "db.example.com"
     config.mariadb.port = 3307

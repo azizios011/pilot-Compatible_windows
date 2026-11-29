@@ -82,11 +82,15 @@ class Workspace:
 
     @property
     def default_frappe_branch(self) -> str:
-        """The app's own `version-N` branch, or develop for any other branch."""
+        """The app's own `version-N` branch, else the manifest's framework branch."""
+        from pilot.axeane.forks import ForkManifest
         from pilot.internal.git import GitRepo
 
         branch = GitRepo(self.root).branch
-        return branch if re.fullmatch(r"version-\d+", branch) else "develop"
+        if re.fullmatch(r"version-\d+", branch):
+            return branch
+        # axeane: an app developed off the fork branch pairs with the fork framework
+        return ForkManifest.load().frappe.branch
 
     @cached_property
     def bench(self) -> "Bench":

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, ClassVar
 
+# axeane: fork defaults and picker branch both come from the manifest.
+from pilot.axeane.forks import ForkManifest
 from pilot.config.admin import AdminConfig
 from pilot.config.alert_limit import ResourceLimitConfig
 from pilot.config.app import AppConfig
@@ -41,6 +43,8 @@ from pilot.internal.atomic_file import (
     replace_private_text_locked,
 )
 from pilot.internal.toml import ConfigDict, Toml
+
+_fork_manifest = ForkManifest.load()
 
 # Wizard-editable flat key -> BenchConfig attribute path.
 FLAT_KEYS = {
@@ -78,8 +82,8 @@ FLAT_KEYS = {
     "lite_mode_enabled": "lite_mode.enabled",
 }
 
-# Framework branches the setup wizard offers, newest/recommended first.
-FRAMEWORK_BRANCHES = ["version-16", "develop"]
+# axeane: keep the editable branch picker aligned with the fork default.
+FRAMEWORK_BRANCHES = [_fork_manifest.frappe.branch, "develop"]
 ONBOARDING_STATES = ("", "minimized", "dismissed")
 
 
@@ -108,8 +112,8 @@ class BenchConfig:
         "apps": [
             {
                 "name": "frappe",
-                "repo": "https://github.com/frappe/frappe",
-                "branch": FRAMEWORK_BRANCHES[0],
+                "repo": _fork_manifest.frappe.repo,
+                "branch": _fork_manifest.frappe.branch,
             }
         ],
     }

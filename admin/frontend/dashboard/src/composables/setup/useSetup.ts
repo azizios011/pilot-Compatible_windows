@@ -64,8 +64,9 @@ export const useSetup = () => {
   const dbType = ref('mariadb')
   const dbUser = ref('')
   const dbPassword = ref('')
-  const appRepo = ref('https://github.com/frappe/frappe')
-  const appBranch = ref('develop')
+  // axeane: setup defaults arrive from BenchConfig, keeping forks.json authoritative.
+  const appRepo = ref('')
+  const appBranch = ref('')
   const country = ref('India')
   const countries = ref<string[]>([])
   const countryOptions = computed(() => countries.value.map((name) => ({ label: name, value: name })))
