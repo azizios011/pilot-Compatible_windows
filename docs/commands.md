@@ -146,3 +146,11 @@ Admin commands live in `pilot/commands/admin`. Backend route behavior lives unde
 ## Adding A Command
 
 1. Add a `Command` subclass under the closest command group. 2. Define `name`, `help`, and `group` when needed. 3. Keep argument definitions close to the command. 4. Delegate work to `Server`, `Bench`, `Site`, `App`, or a task class. 5. Add tests for argument handling and the delegated behavior.
+
+## Fork Helpers
+
+`bin/run` and `bin/repo` are stdlib launchers for the fork's short commands. `run -b NAME COMMAND` selects a bench; otherwise `AXEANE_BENCH` or the sole bench from `pilot ls` is used. Repo keys, URLs, branches, and checkout directory names come from `pilot/axeane/forks.json`.
+
+`run use SITE` stores the default site under `~/.config/pilot/axeane/benches/`, outside `bench.toml`; `run console` uses that site when none is passed. `run update` starts Pilot's safeguarded migration task chain, whose app updater moves each checkout to its selected revision; the former `--reset` spelling is accepted, while `--no-reset` is not supported. Pilot has no safe `get-app --overwrite` equivalent, so that flag is rejected.
+
+`run doctor` checks the Pilot launcher, Node.js, MariaDB and Redis pins when `setups/common.sh` is present, manifest branch reachability, and a free port set for another bench. `repo ls` lists every manifest fork and whether it is cloned here; `repo status [KEY|all]` shows branch divergence and worktree state; `repo pull [KEY|all]` fast-forwards the checked-out branch only and refuses a dirty worktree.
