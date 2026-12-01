@@ -126,19 +126,40 @@ run_sudo() {
     fi
 }
 
+# axeane: apt startup hook. Transient update jobs hold the dpkg lock on a
+# freshly booted systemd host; wait for them, then stop without disabling.
+axeane_pause_apt_jobs() {
+    axeane_runner="$1"
+    [ "${AXEANE_APT_HOOK_DONE:-0}" = "1" ] && return 0
+    AXEANE_APT_HOOK_DONE=1
+    export DEBIAN_FRONTEND=noninteractive
+    command -v systemctl >/dev/null 2>&1 || return 0
+    [ -d /run/systemd/system ] || return 0
+    for axeane_unit in apt-daily.service apt-daily-upgrade.service unattended-upgrades.service unattended-upgrades; do
+        axeane_deadline=$(( $(date +%s) + 120 ))
+        while [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ] && [ "$(date +%s)" -lt "$axeane_deadline" ]; do
+            sleep 1
+        done
+        if [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ]; then
+            "$axeane_runner" systemctl stop "$axeane_unit" >/dev/null 2>&1 || true
+        fi
+    done
+}
 # ── package manager ───────────────────────────────────────────────────────────
 # Unknown distros fall back to apt, mirroring pilot/managers/packages.py.
 # macOS uses Homebrew, which is per-user and never goes through run_sudo.
 pkg_update() {
+    axeane_pause_apt_jobs run_sudo
     case "$DISTRO" in
         macos)  ensure_homebrew; brew update ;;
         fedora) run_sudo dnf -y makecache ;;
         arch)   run_sudo pacman -Sy --noconfirm --disable-download-timeout ;;
-        *)      run_sudo apt-get update ;;
+        *)      run_sudo apt-get -o DPkg::Lock::Timeout=600 update ;;
     esac
 }
 
 pkg_install() {
+    axeane_pause_apt_jobs run_sudo
     case "$DISTRO" in
         macos)  ensure_homebrew; brew install "$@" ;;
         # --allowerasing: containers ship curl-minimal, which conflicts with curl.
@@ -146,7 +167,7 @@ pkg_install() {
         # -Sy: stale Arch mirrors 404 otherwise. The download timeout aborts
         # large transfers on slow links, so turn it off.
         arch)   run_sudo pacman -Sy --noconfirm --needed --disable-download-timeout "$@" ;;
-        *)      run_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+        *)      run_sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@" ;;
     esac
 }
 
@@ -375,7 +396,7 @@ install_node() {
             run_sudo dnf install -y nodejs ;;
         *)
             fetch_and_run_as_root "https://deb.nodesource.com/setup_24.x"
-            run_sudo apt-get install -y nodejs ;;
+            run_sudo apt-get -o DPkg::Lock::Timeout=600 install -y nodejs ;;
     esac
 }
 
