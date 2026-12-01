@@ -1,0 +1,68 @@
+name: Apt stdin proof
+on:
+  pull_request:
+    branches: [develop]
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reproduce broken sudo-to-tee pipe and verify fix
+        run: |
+          docker run -i --rm ubuntu:26.04 bash -s <<'PROOF'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -o DPkg::Lock::Timeout=600 >/dev/null
+          apt-get install -y -o DPkg::Lock::Timeout=600 sudo >/dev/null
+          useradd -m -s /bin/bash tester
+          echo 'tester:PROOFONLY' | chpasswd
+          echo 'tester ALL=(ALL:ALL) ALL' > /etc/sudoers.d/tester
+          chmod 440 /etc/sudoers.d/tester
+          mkdir -p /etc/apt/preferences.d
+          cat > /tmp/broken.sh <<'EOS'
+          set -uo pipefail
+          SUDO_PASS='PROOFONLY'
+          run_privileged() {
+              printf '%s\n' "$SUDO_PASS" | sudo -S "$@"
+          }
+          printf 'Package: mariadb-server\nPin: version 1:11.8.6*\nPin-Priority: 1001\n' | run_privileged tee /etc/apt/preferences.d/mariadb-pin >/dev/null
+          printf 'Package: redis-server\nPin: version 5:8.0.5*\nPin-Priority: 1001\n' | run_privileged tee /etc/apt/preferences.d/redis-pin >/dev/null
+          echo '=== BROKEN PIN FILE BYTES ==='
+          wc -c /etc/apt/preferences.d/mariadb-pin /etc/apt/preferences.d/redis-pin
+          echo '=== APT UPDATE AFTER BROKEN WRITE ==='
+          printf '%s\n' "$SUDO_PASS" | sudo -S apt-get update -o DPkg::Lock::Timeout=600
+          EOS
+          chmod +x /tmp/broken.sh
+          echo '=== BROKEN WRITER ==='
+          runuser -u tester -- bash /tmp/broken.sh
+          cat > /tmp/fixed.sh <<'EOS'
+          set -euo pipefail
+          SUDO_PASS='PROOFONLY'
+          run_privileged() {
+              printf '%s\n' "$SUDO_PASS" | sudo -S "$@"
+          }
+          write_privileged_file() {
+              local destination="$1" content="$2" temporary
+              temporary="$(mktemp)"
+              printf '%s\n' "$content" > "$temporary"
+              run_privileged install -m 644 "$temporary" "$destination"
+              rm -f "$temporary"
+          }
+          write_privileged_file /etc/apt/preferences.d/mariadb-pin 'Package: mariadb-server
+          Pin: version 1:11.8.6*
+          Pin-Priority: 1001'
+          write_privileged_file /etc/apt/preferences.d/redis-pin 'Package: redis-server
+          Pin: version 5:8.0.5*
+          Pin-Priority: 1001'
+          echo '=== FIXED PIN FILE BYTES ==='
+          wc -c /etc/apt/preferences.d/mariadb-pin /etc/apt/preferences.d/redis-pin
+          echo '=== APT UPDATE AFTER FIXED WRITE ==='
+          printf '%s\n' "$SUDO_PASS" | sudo -S apt-get update -o DPkg::Lock::Timeout=600
+          echo 'APT_STDIN_PROOF_OK'
+          EOS
+          chmod +x /tmp/fixed.sh
+          echo '=== FIXED WRITER ==='
+          runuser -u tester -- bash /tmp/fixed.sh
+          PROOF
