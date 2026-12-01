@@ -21,18 +21,6 @@ jobs:
           docker run -i --rm ubuntu:26.04 bash -s <<'APT_CHECK'
           set -euxo pipefail
           export DEBIAN_FRONTEND=noninteractive
-          CODENAME=$(. /etc/os-release; printf '%s\n' "$UBUNTU_CODENAME")
-          apt-get update -o DPkg::Lock::Timeout=600
-          apt-get install -y -o DPkg::Lock::Timeout=600 ca-certificates curl gnupg
-          install -d -m 755 /etc/apt/keyrings
-          curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp -o /tmp/mariadb.pgp
-          install -m 644 /tmp/mariadb.pgp /etc/apt/keyrings/mariadb-keyring.pgp
-          printf 'deb [signed-by=/etc/apt/keyrings/mariadb-keyring.pgp] https://archive.mariadb.org/mariadb-11.8.6/repo/ubuntu %s main\n' "$CODENAME" > /etc/apt/sources.list.d/mariadb.list
-          curl -fsSL https://packages.redis.io/gpg -o /tmp/redis.gpg
-          gpg --batch --yes --dearmor -o /tmp/redis-dearmored.gpg /tmp/redis.gpg
-          install -m 644 /tmp/redis-dearmored.gpg /usr/share/keyrings/redis-archive-keyring.gpg
-          mkdir -p /etc/apt/sources.list.d /etc/apt/preferences.d
-          printf 'deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb %s main\n' "$CODENAME" > /etc/apt/sources.list.d/redis.list
           apt-get update -o DPkg::Lock::Timeout=600
           echo '=== BEFORE PINS ==='
           apt-cache policy mariadb-server redis-server
