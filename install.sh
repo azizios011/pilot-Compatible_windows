@@ -167,7 +167,17 @@ pkg_install() {
         # -Sy: stale Arch mirrors 404 otherwise. The download timeout aborts
         # large transfers on slow links, so turn it off.
         arch)   run_sudo pacman -Sy --noconfirm --needed --disable-download-timeout "$@" ;;
-        *)      for axeane_attempt in 1 2 3; do\n            if run_sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"; then\n                return 0\n            fi\n            if [ "$axeane_attempt" -lt 3 ]; then\n                axeane_pause_apt_jobs run_sudo 2>/dev/null || true\n                run_sudo apt-get -o DPkg::Lock::Timeout=600 update || true\n                sleep 5\n            fi\n        done\n        return 1 ;;
+        *)      for axeane_attempt in 1 2 3; do
+            if run_sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"; then
+                return 0
+            fi
+            if [ "$axeane_attempt" -lt 3 ]; then
+                axeane_pause_apt_jobs run_sudo 2>/dev/null || true
+                run_sudo apt-get -o DPkg::Lock::Timeout=600 update || true
+                sleep 5
+            fi
+        done
+        return 1 ;;
     esac
 }
 
