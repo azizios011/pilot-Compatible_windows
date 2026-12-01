@@ -65,7 +65,25 @@ run_as_root() {
         sudo "$@"
     fi
 }
-
+# axeane: apt startup hook. Transient update jobs hold the dpkg lock on a
+# freshly booted systemd host; wait for them, then stop without disabling.
+axeane_pause_apt_jobs() {
+    axeane_runner="$1"
+    [ "${AXEANE_APT_HOOK_DONE:-0}" = "1" ] && return 0
+    AXEANE_APT_HOOK_DONE=1
+    export DEBIAN_FRONTEND=noninteractive
+    command -v systemctl >/dev/null 2>&1 || return 0
+    [ -d /run/systemd/system ] || return 0
+    for axeane_unit in apt-daily.service apt-daily-upgrade.service unattended-upgrades.service unattended-upgrades; do
+        axeane_deadline=$(( $(date +%s) + 120 ))
+        while [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ] && [ "$(date +%s)" -lt "$axeane_deadline" ]; do
+            sleep 1
+        done
+        if [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ]; then
+            "$axeane_runner" systemctl stop "$axeane_unit" >/dev/null 2>&1 || true
+        fi
+    done
+}
 ensure_bootstrap_tools() {
     missing=""
     for tool in bash git curl; do
@@ -82,10 +100,11 @@ ensure_bootstrap_tools() {
         printf '%s\n' "Cannot install bootstrap tools without apt-get:$missing" >&2
         exit 1
     }
-    run_as_root apt-get update
+    axeane_pause_apt_jobs run_as_root
+    run_as_root apt-get -o DPkg::Lock::Timeout=600 update
     # The package names above are fixed command names, not user-provided input.
     # shellcheck disable=SC2086
-    run_as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y $missing
+    run_as_root env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y $missing
 }
 
 while [ "$#" -gt 0 ]; do
