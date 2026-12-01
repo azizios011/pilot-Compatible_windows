@@ -40,8 +40,25 @@ run_privileged() {
             sudo "$@"
         fi
     fi
+}# axeane: apt startup hook. Transient update jobs hold the dpkg lock on a
+# freshly booted systemd host; wait for them, then stop without disabling.
+axeane_pause_apt_jobs() {
+    local axeane_runner="$1" axeane_unit axeane_deadline
+    [ "${AXEANE_APT_HOOK_DONE:-0}" = "1" ] && return 0
+    AXEANE_APT_HOOK_DONE=1
+    export DEBIAN_FRONTEND=noninteractive
+    command -v systemctl >/dev/null 2>&1 || return 0
+    [ -d /run/systemd/system ] || return 0
+    for axeane_unit in apt-daily.service apt-daily-upgrade.service unattended-upgrades.service unattended-upgrades; do
+        axeane_deadline=$(( $(date +%s) + 120 ))
+        while [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ] && [ "$(date +%s)" -lt "$axeane_deadline" ]; do
+            sleep 1
+        done
+        if [ "$(systemctl is-active "$axeane_unit" 2>/dev/null || true)" = "active" ]; then
+            "$axeane_runner" systemctl stop "$axeane_unit" >/dev/null 2>&1 || true
+        fi
+    done
 }
-
 add_line_once() {
     local file="$1" line="$2"
     mkdir -p "$(dirname "$file")"
@@ -121,11 +138,33 @@ prevent_system_service_start() {
 }
 
 apt_install() {
-    run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+    run_privileged env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"
 }
 
 apt_candidate() {
     apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ {print $2}'
+}
+# axeane: write a text file through sudo without feeding sudo's stdin into `tee`.
+write_privileged_file() {
+    local destination="$1" content="$2" temporary
+    temporary="$(mktemp)"
+    printf '%s\n' "$content" > "$temporary"
+    run_privileged install -d -m 755 "$(dirname "$destination")"
+    run_privileged install -m 644 "$temporary" "$destination"
+    rm -f "$temporary"
+}
+
+# axeane: derive the epoch-qualified version that apt actually offers.
+apt_pin_version() {
+    local package="$1" wanted="$2" candidate
+    candidate="$(apt-cache policy "$package" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+    if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
+        candidate="$(apt-cache madison "$package" 2>/dev/null | awk -v wanted="$wanted" 'index($3, wanted) {print $3; exit}')"
+    fi
+    case "$candidate" in
+        *"$wanted"*) printf '%s\n' "$candidate" ;;
+        *) axeane_die "No $package candidate matches $wanted (got '${candidate:-none}')" ;;
+    esac
 }
 
 installed_version() {
@@ -151,27 +190,39 @@ add_mariadb_repo() {
     ubuntu_repo_details
     local keyring="/etc/apt/keyrings/mariadb-keyring.pgp"
     local source="/etc/apt/sources.list.d/mariadb.list"
+    local temporary
     run_privileged install -d -m 755 /etc/apt/keyrings
-    curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp \
-        | run_privileged tee "$keyring" >/dev/null
-    run_privileged chmod 644 "$keyring"
+    temporary="$(mktemp)"
+    curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp -o "$temporary"
+    run_privileged install -m 644 "$temporary" "$keyring"
+    rm -f "$temporary"
+    temporary="$(mktemp)"
     printf 'deb [signed-by=%s] https://archive.mariadb.org/mariadb-%s/repo/%s %s main\n' \
-        "$keyring" "$MARIADB_VERSION" "$DISTRO_ID" "$CODENAME" \
-        | run_privileged tee "$source" >/dev/null
+        "$keyring" "$MARIADB_VERSION" "$DISTRO_ID" "$CODENAME" > "$temporary"
+    run_privileged install -m 644 "$temporary" "$source"
+    rm -f "$temporary"
 }
 
 add_redis_repo() {
     ubuntu_repo_details
     local keyring="/usr/share/keyrings/redis-archive-keyring.gpg"
-    curl -fsSL https://packages.redis.io/gpg \
-        | run_privileged gpg --batch --yes --dearmor -o "$keyring"
-    run_privileged chmod 644 "$keyring"
+    local raw temporary
+    run_privileged install -d -m 755 /usr/share/keyrings
+    raw="$(mktemp)"
+    temporary="$(mktemp)"
+    curl -fsSL https://packages.redis.io/gpg -o "$raw"
+    gpg --batch --yes --dearmor -o "$temporary" "$raw"
+    run_privileged install -m 644 "$temporary" "$keyring"
+    rm -f "$raw" "$temporary"
+    temporary="$(mktemp)"
     printf 'deb [signed-by=%s] https://packages.redis.io/deb %s main\n' \
-        "$keyring" "$CODENAME" | run_privileged tee /etc/apt/sources.list.d/redis.list >/dev/null
+        "$keyring" "$CODENAME" > "$temporary"
+    run_privileged install -m 644 "$temporary" /etc/apt/sources.list.d/redis.list
+    rm -f "$temporary"
 }
 
 install_pinned_databases() {
-    local mariadb redis
+    local mariadb redis mariadb_pin redis_pin
     mariadb="$(installed_version mariadb-server)"
     redis="$(installed_version redis-server)"
 
@@ -187,12 +238,15 @@ install_pinned_databases() {
             *) add_redis_repo ;;
         esac
     fi
-    printf 'Package: mariadb-server mariadb-client libmariadb-dev libmariadb-dev-compat\nPin: version %s*\nPin-Priority: 1001\n' "$MARIADB_VERSION" \
-        | run_privileged tee /etc/apt/preferences.d/mariadb-pin >/dev/null
-    printf 'Package: redis-server redis-tools\nPin: version %s*\nPin-Priority: 1001\n' "$REDIS_VERSION" \
-        | run_privileged tee /etc/apt/preferences.d/redis-pin >/dev/null
 
-    run_privileged apt-get update
+    run_privileged apt-get -o DPkg::Lock::Timeout=600 update
+    mariadb_pin="$(apt_pin_version mariadb-server "$MARIADB_VERSION")"
+    redis_pin="$(apt_pin_version redis-server "$REDIS_VERSION")"
+    write_privileged_file /etc/apt/preferences.d/mariadb-pin \
+        "$(printf 'Package: mariadb-server mariadb-client libmariadb-dev libmariadb-dev-compat\nPin: version %s\nPin-Priority: 1001' "$mariadb_pin")"
+    write_privileged_file /etc/apt/preferences.d/redis-pin \
+        "$(printf 'Package: redis-server redis-tools\nPin: version %s\nPin-Priority: 1001' "$redis_pin")"
+
     if [ -z "$mariadb" ]; then
         apt_install mariadb-server mariadb-client libmariadb-dev libmariadb-dev-compat
     else
@@ -208,7 +262,8 @@ install_pinned_databases() {
 }
 
 install_base_packages() {
-    run_privileged apt-get update
+    axeane_pause_apt_jobs run_privileged
+    run_privileged apt-get -o DPkg::Lock::Timeout=600 update
     apt_install bash git curl ca-certificates gnupg sudo python3 python3-pip python3-venv \
         python3-dev build-essential pkg-config libffi-dev libssl-dev util-linux
 }
