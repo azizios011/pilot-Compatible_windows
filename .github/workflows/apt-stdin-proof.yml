@@ -79,6 +79,20 @@ jobs:
           wc -c /etc/apt/preferences.d/mariadb-pin /etc/apt/preferences.d/redis-pin
           echo '=== APT UPDATE AFTER FIXED WRITE ==='
           printf '%s\n' "$SUDO_PASS" | sudo -S apt-get update -o DPkg::Lock::Timeout=600
+          rm -f /etc/apt/preferences.d/*-pin
+          echo '=== VARIANT: plain password token ==='
+          printf 'PROOFONLY\n' > /etc/apt/preferences.d/mariadb-pin
+          sudo -n apt-get update -o DPkg::Lock::Timeout=600 || true
+          echo '=== VARIANT: password line plus valid package field ==='
+          printf 'Package: mariadb-server\nPROOFONLY\nPin-Priority: 1001\n' > /etc/apt/preferences.d/mariadb-pin
+          sudo -n apt-get update -o DPkg::Lock::Timeout=600 || true
+          echo '=== VARIANT: empty file ==='
+          : > /etc/apt/preferences.d/mariadb-pin
+          sudo -n apt-get update -o DPkg::Lock::Timeout=600 || true
+          echo '=== VARIANT: password with colon ==='
+          printf 'secret:password\n' > /etc/apt/preferences.d/mariadb-pin
+          sudo -n apt-get update -o DPkg::Lock::Timeout=600 || true
+          echo 'APT_PARSE_VARIANTS_DONE'
           echo 'APT_STDIN_PROOF_OK'
           EOS
           chmod +x /tmp/fixed.sh
