@@ -1,0 +1,16 @@
+name: Script syntax check
+on:
+  pull_request:
+    branches: [develop]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: script-syntax-check-temp2
+
+      - name: Syntax check
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:26.04 bash -lc 'bash -n setups/ubuntu.sh && bash -n setup.sh && sh -n install.sh && echo SCRIPT_SYNTAX_OK'
