@@ -55,7 +55,8 @@ jobs:
           EOS
           chmod +x /tmp/cached.sh
           echo '=== CACHED WRITER (sudo needs no password) ==='
-          runuser -u nocache -- bash /tmp/cached.sh          cat > /tmp/fixed.sh <<'EOS'
+          runuser -u nocache -- bash /tmp/cached.sh
+          cat > /tmp/fixed.sh <<'EOS'
           set -euo pipefail
           SUDO_PASS='PROOFONLY'
           run_privileged() {
