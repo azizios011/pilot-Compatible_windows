@@ -1,0 +1,50 @@
+name: Apt pin check
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: apt-pin-check-temp
+
+      - name: Syntax check patched scripts
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:26.04 bash -lc 'bash -n setups/ubuntu.sh && bash -n setup.sh && sh -n install.sh'
+
+      - name: Show apt-cache policy with derived epoch pins
+        run: |
+          docker run --rm ubuntu:26.04 bash -s <<'APT_CHECK'
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          CODENAME=$(. /etc/os-release; printf '%s\n' "$UBUNTU_CODENAME")
+          apt-get update -o DPkg::Lock::Timeout=600
+          apt-get install -y -o DPkg::Lock::Timeout=600 ca-certificates curl gnupg
+          install -d -m 755 /etc/apt/keyrings
+          curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp -o /tmp/mariadb.pgp
+          install -m 644 /tmp/mariadb.pgp /etc/apt/keyrings/mariadb-keyring.pgp
+          printf 'deb [signed-by=/etc/apt/keyrings/mariadb-keyring.pgp] https://archive.mariadb.org/mariadb-11.8.6/repo/ubuntu %s main\n' "$CODENAME" > /etc/apt/sources.list.d/mariadb.list
+          curl -fsSL https://packages.redis.io/gpg -o /tmp/redis.gpg
+          gpg --batch --yes --dearmor -o /tmp/redis-dearmored.gpg /tmp/redis.gpg
+          install -m 644 /tmp/redis-dearmored.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+          mkdir -p /etc/apt/sources.list.d /etc/apt/preferences.d
+          printf 'deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb %s main\n' "$CODENAME" > /etc/apt/sources.list.d/redis.list
+          apt-get update -o DPkg::Lock::Timeout=600
+          echo '=== BEFORE PINS ==='
+          apt-cache policy mariadb-server redis-server
+          MARIADB_PIN=$(apt-cache policy mariadb-server | awk '/Candidate:/ {print $2; exit}')
+          REDIS_PIN=$(apt-cache policy redis-server | awk '/Candidate:/ {print $2; exit}')
+          echo "DERIVED_MARIADB_PIN=$MARIADB_PIN"
+          echo "DERIVED_REDIS_PIN=$REDIS_PIN"
+          printf 'Package: mariadb-server mariadb-client libmariadb-dev libmariadb-dev-compat\nPin: version %s\nPin-Priority: 1001\n' "$MARIADB_PIN" > /etc/apt/preferences.d/mariadb-pin
+          printf 'Package: redis-server redis-tools\nPin: version %s\nPin-Priority: 1001\n' "$REDIS_PIN" > /etc/apt/preferences.d/redis-pin
+          echo '=== PIN FILES ==='
+          cat /etc/apt/preferences.d/mariadb-pin /etc/apt/preferences.d/redis-pin
+          echo '=== AFTER PINS ==='
+          apt-cache policy mariadb-server redis-server
+          echo '=== APT UPDATE WITH PINS ==='
+          apt-get update -o DPkg::Lock::Timeout=600
+          echo 'APT_PIN_CHECK_OK'
+          APT_CHECK
