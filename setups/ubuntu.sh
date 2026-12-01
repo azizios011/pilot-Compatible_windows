@@ -140,7 +140,18 @@ prevent_system_service_start() {
 }
 
 apt_install() {
-    local axeane_attempt\n    for axeane_attempt in 1 2 3; do\n        if run_privileged env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"; then\n            return 0\n        fi\n        if [ "$axeane_attempt" -lt 3 ]; then\n            axeane_pause_apt_jobs run_privileged 2>/dev/null || true\n            run_privileged apt-get -o DPkg::Lock::Timeout=600 update || true\n            sleep 5\n        fi\n    done\n    return 1
+    local axeane_attempt
+    for axeane_attempt in 1 2 3; do
+        if run_privileged env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y "$@"; then
+            return 0
+        fi
+        if [ "$axeane_attempt" -lt 3 ]; then
+            axeane_pause_apt_jobs run_privileged 2>/dev/null || true
+            run_privileged apt-get -o DPkg::Lock::Timeout=600 update || true
+            sleep 5
+        fi
+    done
+    return 1
 }
 
 apt_candidate() {
