@@ -187,9 +187,9 @@ install_pinned_databases() {
             *) add_redis_repo ;;
         esac
     fi
-    printf 'Package: mariadb-*\nPin: version *%s*\nPin-Priority: 1001\n' "$MARIADB_VERSION" \
+    printf 'Package: mariadb-server mariadb-client libmariadb-dev libmariadb-dev-compat\nPin: version %s*\nPin-Priority: 1001\n' "$MARIADB_VERSION" \
         | run_privileged tee /etc/apt/preferences.d/mariadb-pin >/dev/null
-    printf 'Package: redis*\nPin: version *%s*\nPin-Priority: 1001\n' "$REDIS_VERSION" \
+    printf 'Package: redis-server redis-tools\nPin: version %s*\nPin-Priority: 1001\n' "$REDIS_VERSION" \
         | run_privileged tee /etc/apt/preferences.d/redis-pin >/dev/null
 
     run_privileged apt-get update
