@@ -40,7 +40,9 @@ run_privileged() {
             sudo "$@"
         fi
     fi
-}# axeane: apt startup hook. Transient update jobs hold the dpkg lock on a
+}
+
+# axeane: apt startup hook. Transient update jobs hold the dpkg lock on a
 # freshly booted systemd host; wait for them, then stop without disabling.
 axeane_pause_apt_jobs() {
     local axeane_runner="$1" axeane_unit axeane_deadline
