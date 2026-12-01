@@ -393,10 +393,24 @@ run_as_bench_user() {
 }
 
 root_setup() {
-    install_base_packages
-    prevent_system_service_start
-    install_pinned_databases
+    case "${AXEANE_STAGE:-all}" in
+        ubuntu|all)
+            install_base_packages
+            prevent_system_service_start
+            install_pinned_databases
+            load_fork_defaults
+            ;;
+    esac
+    if [ "${AXEANE_STAGE:-all}" = "ubuntu" ]; then
+        return 0
+    fi
+    case "${AXEANE_STAGE:-all}" in
+        pilot|all) ;;
+        *) axeane_die "Unknown AXEANE_STAGE: ${AXEANE_STAGE}" ;;
+    esac
+
     load_fork_defaults
+    prevent_system_service_start
     export AXEANE_PINNED_REPOS=1 PILOT_DEV=1 BENCH_USER
     env -u AXEANE_GITHUB_TOKEN PILOT_REPO_URL="$PILOT_REPO_URL" PILOT_BRANCH="$PILOT_BRANCH" \
         sh "$REPO_ROOT/install.sh" --dev
@@ -409,10 +423,24 @@ root_setup() {
 }
 
 user_setup() {
-    install_base_packages
-    prevent_system_service_start
-    install_pinned_databases
+    case "${AXEANE_STAGE:-all}" in
+        ubuntu|all)
+            install_base_packages
+            prevent_system_service_start
+            install_pinned_databases
+            load_fork_defaults
+            ;;
+    esac
+    if [ "${AXEANE_STAGE:-all}" = "ubuntu" ]; then
+        return 0
+    fi
+    case "${AXEANE_STAGE:-all}" in
+        pilot|all) ;;
+        *) axeane_die "Unknown AXEANE_STAGE: ${AXEANE_STAGE}" ;;
+    esac
+
     load_fork_defaults
+    prevent_system_service_start
     install_node_tools
     expose_node_tools "$HOME" "$NVM_DIR/versions/node/v$NODE_VERSION/bin"
     install_pilot
