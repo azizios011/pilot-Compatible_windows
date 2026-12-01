@@ -38,7 +38,24 @@ jobs:
           chmod +x /tmp/broken.sh
           echo '=== BROKEN WRITER ==='
           runuser -u tester -- bash /tmp/broken.sh
-          cat > /tmp/fixed.sh <<'EOS'
+          useradd -m -s /bin/bash nocache
+          echo 'nocache:PROOFONLY' | chpasswd
+          echo 'nocache ALL=(ALL:ALL) NOPASSWD:ALL' > /etc/sudoers.d/nocache
+          chmod 440 /etc/sudoers.d/nocache
+          cat > /tmp/cached.sh <<'EOS'
+          set -euo pipefail
+          SUDO_PASS='PROOFONLY'
+          printf '%s\n' "$SUDO_PASS" | sudo -n tee /etc/apt/preferences.d/mariadb-pin >/dev/null
+          printf '%s\n' "$SUDO_PASS" | sudo -n tee /etc/apt/preferences.d/redis-pin >/dev/null
+          echo '=== CACHED PIN FILE CONTENTS ==='
+          cat /etc/apt/preferences.d/mariadb-pin /etc/apt/preferences.d/redis-pin
+          echo '=== APT UPDATE AFTER CACHED WRITER ==='
+          sudo -n apt-get update -o DPkg::Lock::Timeout=600 || true
+          echo '=== CACHED WRITER DONE ==='
+          EOS
+          chmod +x /tmp/cached.sh
+          echo '=== CACHED WRITER (sudo needs no password) ==='
+          runuser -u nocache -- bash /tmp/cached.sh          cat > /tmp/fixed.sh <<'EOS'
           set -euo pipefail
           SUDO_PASS='PROOFONLY'
           run_privileged() {
