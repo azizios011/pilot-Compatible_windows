@@ -1,0 +1,38 @@
+name: Apt parse test
+on:
+  pull_request:
+    branches: [develop]
+
+jobs:
+  parse:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test apt preference parse errors
+        run: |
+          docker run -i --rm ubuntu:26.04 bash -s <<'PARSE'
+          set +e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -o DPkg::Lock::Timeout=600 >/dev/null
+          mkdir -p /etc/apt/preferences.d
+          test_one() {
+            local label="$1"; shift
+            rm -f /etc/apt/preferences.d/test-pin
+            printf '%b' "$*" > /etc/apt/preferences.d/test-pin
+            echo "===== $label ====="
+            echo "--- file bytes ---"
+            wc -c /etc/apt/preferences.d/test-pin
+            echo "--- apt-get update ---"
+            apt-get update -o DPkg::Lock::Timeout=600
+            echo "exit=$?"
+          }
+          test_one "plain PROOFONLY" 'PROOFONLY\n'
+          test_one "PROOFONLY no newline" 'PROOFONLY'
+          test_one "Package then PROOFONLY" 'Package: mariadb-server\nPROOFONLY\nPin-Priority: 1001\n'
+          test_one "Pin version only" 'Pin: version 1:11.8.6*\n'
+          test_one "Package and Pin no priority" 'Package: mariadb-server\nPin: version 1:11.8.6*\n'
+          test_one "password with colon" 'secret:password\n'
+          test_one "two colons" 'foo: bar: baz\n'
+          echo 'APT_PARSE_TEST_DONE'
+          PARSE
