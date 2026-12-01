@@ -1,0 +1,36 @@
+name: Apt cache policy parse test
+on:
+  pull_request:
+    branches: [develop]
+
+jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test apt-cache policy parse errors
+        run: |
+          docker run -i --rm ubuntu:26.04 bash -s <<'POLICY'
+          set +e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -o DPkg::Lock::Timeout=600 >/dev/null
+          mkdir -p /etc/apt/preferences.d
+          echo '=== plain PROOFONLY ==='
+          printf 'PROOFONLY\n' > /etc/apt/preferences.d/mariadb-pin
+          apt-cache policy mariadb-server
+          echo "policy_exit=$?"
+          echo '=== password with colon ==='
+          printf 'secret:password\n' > /etc/apt/preferences.d/mariadb-pin
+          apt-cache policy mariadb-server
+          echo "policy_exit=$?"
+          echo '=== empty file ==='
+          : > /etc/apt/preferences.d/mariadb-pin
+          apt-cache policy mariadb-server
+          echo "policy_exit=$?"
+          echo '=== valid pin ==='
+          printf 'Package: mariadb-server\nPin: version 1:11.8.6*\nPin-Priority: 1001\n' > /etc/apt/preferences.d/mariadb-pin
+          apt-cache policy mariadb-server
+          echo "policy_exit=$?"
+          echo 'APT_CACHE_POLICY_TEST_DONE'
+          POLICY
