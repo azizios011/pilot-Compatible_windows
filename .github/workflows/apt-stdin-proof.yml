@@ -24,6 +24,7 @@ jobs:
           cat > /tmp/broken.sh <<'EOS'
           set -uo pipefail
           SUDO_PASS='PROOFONLY'
+          printf '%s\n' "$SUDO_PASS" | sudo -S -v
           run_privileged() {
               printf '%s\n' "$SUDO_PASS" | sudo -S "$@"
           }
