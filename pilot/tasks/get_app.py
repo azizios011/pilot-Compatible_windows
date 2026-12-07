@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from pilot.config import AppConfig
 from pilot.core.app import App
 from pilot.integrations.marketplace import Marketplace
 from pilot.tasks import Task, on_success, step
@@ -28,13 +29,13 @@ class GetAppTask(Task):
     @step("fetch", lambda self: f"Fetch {self.marketplace_app or self.repo}", icon="lucide-download")
     def fetch(self) -> None:
         """Get the app from the marketplace or a repository."""
-        commit = ""
         if self.marketplace_app:
             resolver = Marketplace(self.bench).find_app(self.marketplace_app)
-            repo, branch, commit = resolver.repo, resolver.branch, resolver.commit
+            app = App(AppConfig(name=resolver.app, repo=resolver.repo, branch=resolver.branch), self.bench)
+            commit = resolver.commit
         else:
-            repo, branch = self.repo, self.branch
-        app = App.from_repo(self.bench, repo, branch)
+            app = App.from_repo(self.bench, self.repo, self.branch)
+            commit = ""
         app.install(install_dependencies=bool(self.marketplace_app), commit=commit, on_progress=self.report)
 
 

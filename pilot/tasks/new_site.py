@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Annotated, ClassVar
 
+from pilot.config import AppConfig
 from pilot.core.app import App
 from pilot.core.site import Site
 from pilot.integrations.marketplace import Marketplace
@@ -68,7 +69,7 @@ class NewSiteTask(Task):
         for app_name in missing:
             resolver = marketplace.find_app(app_name)
             with self.step("fetch", f"Fetch {app_name}"):
-                App.from_repo(self.bench, resolver.repo, resolver.branch).install(
+                App(AppConfig(name=resolver.app, repo=resolver.repo, branch=resolver.branch), self.bench).install(
                     install_dependencies=True, commit=resolver.commit, on_progress=self.report
                 )
 
